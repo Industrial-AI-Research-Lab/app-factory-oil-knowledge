@@ -1,0 +1,22 @@
+services:
+  jsonl-mcp:
+    build:
+      context: ..
+      dockerfile: docling_to_jsonl/Dockerfile
+
+    ports:
+      - "8022:8022"
+
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8022"
+
+      DOWNLOAD_TIMEOUT: "300"
+      UPLOAD_TIMEOUT: "300"
+      MAX_INPUT_BYTES: "104857600"
+
+      DOWNLOAD_ALLOWED_ORIGINS: "${DOWNLOAD_ALLOWED_ORIGINS:?comma-separated presigned GET origins}"
+      UPLOAD_ALLOWED_ORIGINS: "${UPLOAD_ALLOWED_ORIGINS:?comma-separated presigned PUT origins}"
+      ALLOW_INSECURE_OBJECT_STORAGE: "${ALLOW_INSECURE_OBJECT_STORAGE:-false}"
+
+    restart: unless-stopped

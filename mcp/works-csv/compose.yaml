@@ -1,0 +1,52 @@
+services:
+  works-csv:
+    image: works-csv-mcp:1.1.0
+    build:
+      context: ..
+      dockerfile: works-csv/server/Dockerfile
+    ports:
+      - "127.0.0.1:18081:8080"
+    environment:
+      PORT: "8080"
+      WORKS_CSV_MAX_CONCURRENT: "${WORKS_CSV_MAX_CONCURRENT:-2}"
+      WORKS_CSV_ALLOWED_HOSTS: "${WORKS_CSV_ALLOWED_HOSTS:-}"
+      WORKS_CSV_ALLOWED_S3_BUCKETS: "${WORKS_CSV_ALLOWED_S3_BUCKETS:-}"
+      S3_RESULT_BUCKET: "${S3_RESULT_BUCKET:-}"
+      S3_RESULT_PREFIX: "${S3_RESULT_PREFIX:-}"
+      # Pass the S3 settings below to the container.
+      AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}"
+      AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:-}"
+      AWS_ENDPOINT_URL: "${AWS_ENDPOINT_URL:-}"
+      AWS_DEFAULT_REGION: "${AWS_DEFAULT_REGION:-}"
+      MCP_STATELESS_HTTP: "${MCP_STATELESS_HTTP:-}"
+      # Loopback-only DNS rebinding protection by default; comma-separated
+      # overrides for deployments behind a known host/origin (never baked
+      # into the image). Empty values keep the loopback defaults.
+      MCP_ALLOWED_HOSTS: "${MCP_ALLOWED_HOSTS:-}"
+      MCP_ALLOWED_ORIGINS: "${MCP_ALLOWED_ORIGINS:-}"
+      # Published port above; host clients send it as Host, which the loopback default accepts.
+      MCP_PUBLISHED_PORT: "18081"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 1.0
+    # Liveness only, not readiness: TCP connect proves the port accepts
+    # connections, it does not verify MCP tools or data readiness.
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import socket; s=socket.create_connection(('127.0.0.1',8080),3); s.close()",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
