@@ -4,6 +4,9 @@ from pathlib import Path
 import httpx
 import pytest
 import pytest_asyncio
+from app.config import Settings
+from app.models import WebSearchRequest, WebSearchResponse
+from app.tavily import TavilyClient
 
 
 class TavilyTransport:
@@ -43,11 +46,35 @@ class TavilyTransport:
     def json_request(self) -> dict:
         return json.loads(self.requests[-1].content)
 
+    async def search(
+        self, request: WebSearchRequest, request_id: str = "call-1"
+    ) -> WebSearchResponse:
+        return await TavilyClient(Settings.from_env(), self.client).search(
+            request, request_id=request_id
+        )
+
 
 @pytest.fixture(autouse=True)
-def allowed_object_storage_origin(monkeypatch):
+def artifact_cache_directory(tmp_path, monkeypatch):
+    directory = tmp_path / "artifact-cache"
+    monkeypatch.setenv("ARTIFACT_CACHE_DIR", str(directory))
+    return directory
+
+
+@pytest.fixture(autouse=True)
+def instant_transfer_retries(monkeypatch):
+    from app import http_io
+
+    monkeypatch.setattr(http_io, "TRANSFER_RETRY_DELAYS_SECONDS", (0.0, 0.0))
+
+
+@pytest.fixture(autouse=True)
+def service_settings(monkeypatch):
+    # Settings.from_env() requires every secret even for tools that never call
+    # the provider; the search fixture overrides the key with its own value.
     monkeypatch.setenv("OBJECT_STORAGE_ALLOWED_ORIGINS", "https://objects.test")
     monkeypatch.setenv("BUNDLE_RECEIPT_KEY", "test-bundle-receipt-key-000000000000")
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
 
 
 @pytest_asyncio.fixture

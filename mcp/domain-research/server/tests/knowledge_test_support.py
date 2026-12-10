@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from app.ontology.validation import validate_ontology_impl
 from document_test_support import build_single_document
 
 
@@ -79,6 +80,20 @@ def ontology_fixture() -> dict[str, Any]:
     }
 
 
+def read_single_fragment(index_bytes: bytes) -> tuple[str, str]:
+    """(fragment_id, text) of the only fragment in an index built from one document."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "index.sqlite3"
+        path.write_bytes(index_bytes)
+        connection = sqlite3.connect(path)
+        try:
+            return connection.execute(
+                "SELECT fragment_id, text FROM fragments"
+            ).fetchone()
+        finally:
+            connection.close()
+
+
 async def indexed_fragment(
     httpx_mock,
     payload: bytes = b"Sample A contains Component A at 12.4 mN/m and 75 C.",
@@ -89,17 +104,29 @@ async def indexed_fragment(
         content_type="text/plain",
         filename="source.txt",
     )
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "index.sqlite3"
-        path.write_bytes(index_bytes)
-        connection = sqlite3.connect(path)
-        try:
-            fragment_id, text = connection.execute(
-                "SELECT fragment_id, text FROM fragments"
-            ).fetchone()
-        finally:
-            connection.close()
+    fragment_id, text = read_single_fragment(index_bytes)
     return index_bytes, fragment_id, text
+
+
+async def approved_inputs(
+    httpx_mock, *, serve: bool = False
+) -> tuple[bytes, bytes, str, str]:
+    """An indexed one-fragment document and the validated ontology bytes.
+
+    ``serve`` registers the GET responses for both artifacts at the URLs the fact
+    tests use; without it the test registers exactly the downloads it expects."""
+    index_bytes, fragment_id, fragment_text = await indexed_fragment(httpx_mock)
+    httpx_mock.add_response(method="PUT", url="https://objects.test/ontology-upload")
+    await validate_ontology_impl(
+        ontology_fixture(), "https://objects.test/ontology-upload"
+    )
+    ontology_bytes = httpx_mock.get_requests()[-1].content
+    if serve:
+        httpx_mock.add_response(url="https://objects.test/index", content=index_bytes)
+        httpx_mock.add_response(
+            url="https://objects.test/ontology", content=ontology_bytes
+        )
+    return index_bytes, ontology_bytes, fragment_id, fragment_text
 
 
 def sha256(payload: bytes) -> str:

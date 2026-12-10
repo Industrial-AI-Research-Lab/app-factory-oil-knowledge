@@ -1,5 +1,9 @@
+import asyncio
+import hashlib
+import json
 import logging
 import re
+from pathlib import Path
 from fastmcp import FastMCP, Client
 from fastmcp.server import create_proxy
 
@@ -7,7 +11,7 @@ from .config import (
     DOCLING_MCP_URL,
     DOCLING_TIMEOUT, HOST, PORT
 )
-from .upload import upload_markdown
+from shared_code.presign_get_and_put import upload_document
 
 logging.basicConfig(
     level=logging.INFO,
@@ -195,9 +199,10 @@ async def export_docling_document_to_markdown_and_upload(
         len(markdown.encode("utf-8")),
     )
 
-    await upload_markdown(
+    await upload_document(
         upload_url=upload_url,
-        markdown=markdown,
+        content=markdown.encode("utf-8"),
+        content_type="text/markdown"
     )
 
     logger.info(
@@ -214,6 +219,130 @@ async def export_docling_document_to_markdown_and_upload(
     }
 
 
+@mcp.tool
+async def save_docling_document_and_upload(
+    document_key: str,
+    upload_url: str,
+) -> dict:
+    """
+    Upload the current DoclingDocument JSON for document_key to a presigned PUT URL;
+    returns size_bytes, sha256 and docling_document_schema_version, never the JSON.
+    """
+
+    logger.info(
+        "[save_and_upload] START document_key=%s",
+        document_key,
+    )
+
+
+    async with Client(DOCLING_MCP_URL) as client:
+
+        result = await client.call_tool(
+            "save_docling_document",
+            {
+                "document_key": document_key,
+            },
+            timeout=DOCLING_TIMEOUT,
+        )
+
+    logger.info(
+        "[save_and_upload] Docling save returned is_error=%s",
+        result.is_error,
+    )
+
+    json_file = result.structured_content["json_file"]
+
+    if not json_file:
+        raise RuntimeError(
+            "save_docling_document did not return json_file "
+        )
+
+    logger.info(
+        "[save_and_upload] Docling JSON path=%s",
+        json_file,
+    )
+
+    filename = Path(json_file).name
+
+    cache_path = Path("/docling-cache") / filename
+
+    if not cache_path.exists():
+        raise RuntimeError(
+            f"Docling JSON file does not exist: {cache_path}"
+        )
+
+    logger.info(
+        "[save_and_upload] Reading JSON file=%s",
+        cache_path,
+    )
+
+    document, sha256 = await asyncio.to_thread(
+        read_document_and_hash,
+        cache_path,
+    )
+
+    logger.info(
+        "[save_and_upload] JSON read bytes=%d",
+        len(document),
+    )
+
+    try:
+        document_json = json.loads(document)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            f"Invalid Docling JSON: {cache_path}"
+        ) from exc
+
+    if not isinstance(document_json, dict):
+        raise RuntimeError(
+            "Invalid Docling JSON: expected a JSON object"
+        )
+
+    schema_version = document_json.get("version")
+
+    if not isinstance(schema_version, str) or not schema_version.strip():
+        raise RuntimeError(
+            "Invalid Docling JSON: missing or invalid 'version' field"
+        )
+
+    texts = document_json.get("texts")
+
+    if not isinstance(texts, list) or not any(
+            isinstance(item, dict)
+            and isinstance(item.get("text"), str)
+            and item["text"].strip()
+            for item in texts
+    ):
+        raise RuntimeError(
+            "Document contains no text content"
+        )
+
+    await upload_document(
+        upload_url=upload_url,
+        content=document,
+        content_type="application/json",
+    )
+
+    logger.info(
+        "[save_and_upload] Upload completed successfully "
+        "document_key=%s",
+        document_key,
+    )
+
+    return {
+    "status": "success",
+    "uploaded": True,
+    "document_key": document_key,
+    "size_bytes": len(document),
+    "sha256": sha256,
+    "docling_document_schema_version": schema_version,
+}
+
+
+def read_document_and_hash(path: Path) -> tuple[bytes, str]:
+    document = path.read_bytes()
+    sha256 = hashlib.sha256(document).hexdigest()
+    return document, sha256
 
 if __name__ == "__main__":
     mcp.run(

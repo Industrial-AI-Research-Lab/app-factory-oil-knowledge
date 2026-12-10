@@ -42,90 +42,47 @@ def is_utf8(value: object) -> bool:
 
 
 def sources_from_provider(
-    payload: dict,
-    requested_urls: set[str],
-    *,
-    tolerant_dates: bool = False,
-    per_url_failures: bool = False,
-    request_id: str = "-",
+    payload: dict, requested_urls: set[str], *, request_id: str = "-"
 ) -> tuple[list[dict], list[dict[str, str]]]:
-    """With per_url_failures a bad, repeated or missing row fails only its own
-    URL and nothing is raised for rows; without it any bad row, or no usable
-    page at all, rejects the whole response."""
+    """A bad, repeated or missing row fails only its own URL; only a payload
+    without result lists is rejected as a whole."""
     rows = payload.get("results")
     failed_rows = payload.get("failed_results", [])
     if not isinstance(rows, list) or not isinstance(failed_rows, list):
         raise ToolFailure(_INVALID, "Provider response is invalid")
-    if per_url_failures:
-        return _sources_per_url(
-            rows, failed_rows, requested_urls, tolerant_dates, request_id
-        )
-    if len(rows) + len(failed_rows) > len(requested_urls):
-        raise ToolFailure(_INVALID, "Provider response is invalid")
-    sources: list[dict] = []
-    resolved: set[str] = set()
+    found: dict[str, list[dict]] = {url: [] for url in requested_urls}
+    ignored = 0
     for row in rows:
-        if not _valid_success(row):
-            raise ToolFailure(
-                "PROVIDER_RESPONSE_INVALID", "Provider response is invalid"
-            )
-        try:
-            url = canonical_url(row["url"])
-            published_date = publication_date(
-                row.get("published_date"), tolerant=tolerant_dates
-            )
-        except (httpx.InvalidURL, KeyError, TypeError, ValueError):
-            raise ToolFailure(
-                "PROVIDER_RESPONSE_INVALID", "Provider response is invalid"
-            ) from None
-        if (
-            len(url) > MAX_SEARCH_URL_CHARS
-            or url not in requested_urls
-            or url in resolved
-        ):
-            raise ToolFailure(
-                "PROVIDER_RESPONSE_INVALID", "Provider response is invalid"
-            )
-        resolved.add(url)
-        sources.append(_source(url, row, published_date))
-    failures: list[dict[str, str]] = []
+        url = _requested_url(row, requested_urls)
+        if url is None:
+            ignored += 1
+        else:
+            found[url].append(_page(row, url))
     for row in failed_rows:
-        if not isinstance(row, dict) or not is_utf8(row.get("url")):
-            raise ToolFailure(
-                "PROVIDER_RESPONSE_INVALID", "Provider response is invalid"
-            )
-        try:
-            url = canonical_url(row["url"])
-        except (httpx.InvalidURL, TypeError, ValueError):
-            raise ToolFailure(
-                "PROVIDER_RESPONSE_INVALID", "Provider response is invalid"
-            ) from None
-        if (
-            len(url) > MAX_SEARCH_URL_CHARS
-            or url not in requested_urls
-            or url in resolved
-        ):
-            raise ToolFailure(
-                "PROVIDER_RESPONSE_INVALID", "Provider response is invalid"
-            )
-        resolved.add(url)
-        failures.append({"url": url, "code": "PROVIDER_FAILED"})
-    if resolved != requested_urls:
-        raise ToolFailure("PROVIDER_RESPONSE_INVALID", "Provider response is invalid")
-    if not sources:
-        raise ToolFailure(
-            "EXTRACTION_ALL_FAILED", "Extract provider returned no usable pages"
+        url = _requested_url(row, requested_urls)
+        if url is None:
+            ignored += 1
+        else:
+            found[url].append({"url": url, "code": "PROVIDER_FAILED"})
+    if ignored:
+        logger.warning(
+            "[WEB_SNAPSHOT] request_id=%s ignored_rows=%d — provider rows name no requested URL and are skipped",
+            request_id,
+            ignored,
         )
+    sources: list[dict] = []
+    failures: list[dict[str, str]] = []
+    for url in sorted(found):
+        outcomes = found[url]
+        if len(outcomes) > 1:
+            failures.append(_failure(url, _INVALID, _REPEATED_ROW))
+        elif not outcomes:
+            failures.append(_failure(url, _INVALID, _MISSING_ROW))
+        elif "code" in outcomes[0]:
+            failures.append(outcomes[0])
+        else:
+            sources.append(outcomes[0])
     return sources, failures
-
-
-def _valid_success(row: object) -> bool:
-    return (
-        isinstance(row, dict)
-        and is_utf8(row.get("url"))
-        and len(row["url"]) <= MAX_SEARCH_URL_CHARS
-        and _row_problem(row) is None
-    )
 
 
 def _row_problem(row: dict) -> tuple[str, str] | None:
@@ -154,48 +111,6 @@ def _source(url: str, row: dict, published_date: date | None) -> dict:
     }
 
 
-def _sources_per_url(
-    rows: list,
-    failed_rows: list,
-    requested_urls: set[str],
-    tolerant_dates: bool,
-    request_id: str,
-) -> tuple[list[dict], list[dict[str, str]]]:
-    found: dict[str, list[dict]] = {url: [] for url in requested_urls}
-    ignored = 0
-    for row in rows:
-        url = _requested_url(row, requested_urls)
-        if url is None:
-            ignored += 1
-        else:
-            found[url].append(_page(row, url, tolerant_dates))
-    for row in failed_rows:
-        url = _requested_url(row, requested_urls)
-        if url is None:
-            ignored += 1
-        else:
-            found[url].append({"url": url, "code": "PROVIDER_FAILED"})
-    if ignored:
-        logger.warning(
-            "[WEB_SNAPSHOT] request_id=%s ignored_rows=%d — provider rows name no requested URL and are skipped",
-            request_id,
-            ignored,
-        )
-    sources: list[dict] = []
-    failures: list[dict[str, str]] = []
-    for url in sorted(found):
-        outcomes = found[url]
-        if len(outcomes) > 1:
-            failures.append(_failure(url, _INVALID, _REPEATED_ROW))
-        elif not outcomes:
-            failures.append(_failure(url, _INVALID, _MISSING_ROW))
-        elif "code" in outcomes[0]:
-            failures.append(outcomes[0])
-        else:
-            sources.append(outcomes[0])
-    return sources, failures
-
-
 def _requested_url(row: object, requested_urls: set[str]) -> str | None:
     if not isinstance(row, dict) or not is_utf8(row.get("url")):
         return None
@@ -206,17 +121,11 @@ def _requested_url(row: object, requested_urls: set[str]) -> str | None:
     return url if url in requested_urls else None
 
 
-def _page(row: dict, url: str, tolerant_dates: bool) -> dict:
+def _page(row: dict, url: str) -> dict:
     problem = _row_problem(row)
     if problem is not None:
         return _failure(url, *problem)
-    try:
-        published_date = publication_date(
-            row.get("published_date"), tolerant=tolerant_dates
-        )
-    except (TypeError, ValueError):
-        return _failure(url, _INVALID, "published_date is not a date")
-    return _source(url, row, published_date)
+    return _source(url, row, publication_date(row.get("published_date")))
 
 
 def _failure(url: str, code: str, detail: str) -> dict[str, str]:

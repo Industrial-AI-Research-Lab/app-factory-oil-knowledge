@@ -1,16 +1,16 @@
-# Прогон пункт 3.1.4 ТЗ
+# AppFactory-341. Прогон пункт 3.1.4 ТЗ
 
 Необходимы три read-only адаптера, синтетические источники и вызов агентом AppFactory через уже существующий MCP и Container-Use. Нового UI нет. Производственные подключения и запись в источники в объем не входят.
 
 Выбор стека: [mcp-vs-library-choice.md](mcp-vs-library-choice.md).  
-Код, fixtures и локальные тесты: [zip/streamable-http](zip/streamable-http).
+Код сервера: [mcp/format-adapters](../../mcp/format-adapters). Учебные данные: [mcp/synthetic-data/ipr4-formats](../../mcp/synthetic-data/ipr4-formats).
 
 ## Что закрывает задачу
 
 | Условие | Где это лежит |
 |---|---|
 | Сравнение готового MCP и библиотеки, версии, лицензии, срез форматов | `mcp-vs-library-choice.md` |
-| Три инструмента только на чтение: заголовки бинарного SEG-Y, один WITSML `well` из XML, снимок тестового SCADA HTTP | `zip/streamable-http/src/format_adapters_mcp/` |
+| Три инструмента только на чтение: заголовки бинарного SEG-Y, скважины из XML, снимок тестового SCADA HTTP | `mcp/format-adapters/server/src/format_adapters_mcp/` |
 | Синтетические данные | отдельный сервис `synthetic-data` (файлы и телеметрия). Образ MCP их не содержит и читает по `SEGY_BASE_URL`, `WITSML_BASE_URL`, `SCADA_BASE_URL` |
 | Агент получает источник, единицы и время, где они есть | конверт `contract.py`; прогон 1 ниже |
 | Пустой результат, неполнота и ошибка различаются; ноль не подменяет отсутствие измерения | `tests/test_adapters.py` и прогон 2 ниже |
@@ -175,8 +175,8 @@
 
 ## Как повторить
 
-1. Поднять учебные данные отдельно от MCP: из каталога `experiments/ipr4-format-adapters` выполнить `docker build -f synthetic-data/Dockerfile -t ipr4-synthetic-data .` и `docker run -d --name ipr4-synthetic-data -p 18090:8090 ipr4-synthetic-data`. Если контейнер уже есть — не пересоздавать.
-2. На `node20` собрать MCP из `zip/streamable-http` (корневой `Dockerfile`, без базы): `docker build -t ipr4-format-adapters-mcp .` и
+1. Поднять учебные данные отдельно от сервера инструментов. Из корня репозитория: `docker build -f mcp/synthetic-data/ipr4-formats/Dockerfile -t ipr4-synthetic-data mcp/synthetic-data/ipr4-formats` и `docker run -d --name ipr4-synthetic-data -p 18090:8090 ipr4-synthetic-data`. Если контейнер уже есть — не пересоздавать.
+2. На `node20` собрать сервер из `mcp/format-adapters/server`: `docker build -t ipr4-format-adapters-mcp mcp/format-adapters/server` и
    `docker run -d --name ipr4-format-adapters-mcp --restart unless-stopped -p 18083:8080 ipr4-format-adapters-mcp`.
    Проверка: GET `http://127.0.0.1:18083/ping` → `ok`. ZIP в UI не импортировать.
 3. LiteLLM: апстрим `http://10.0.15.21:18083/mcp`, публичный
@@ -197,10 +197,9 @@
 Локально, без стенда:
 
 ```powershell
-cd AppFactory/experiments/ipr4-format-adapters/zip/streamable-http
+cd AppFactory/mcp/format-adapters/server
 pip install -r requirements.txt
 $env:PYTHONPATH = "$pwd/src"
-python -m format_adapters_mcp.generate_fixtures
 python tests/test_adapters.py
 ```
 

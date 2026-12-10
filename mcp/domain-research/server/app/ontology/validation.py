@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import json
 
 from pydantic import TypeAdapter, ValidationError
 
 from ..errors import ToolFailure
 from ..http_io import upload_bytes
+from ..json_codec import canonical_json_bytes
 from . import ValidateOntologyResult
 from .models import OntologyDocument, SemanticVersion
 
@@ -24,8 +24,8 @@ async def validate_ontology_impl(
             "ONTOLOGY_SCHEMA_INVALID",
             "Ontology does not match schema version 1",
         ) from None
-    _validate_unique_ids(document)
-    _validate_references(document)
+    check_unique_ids(document)
+    check_references(document)
     try:
         _EXPECTED_BASE_VERSION.validate_python(expected_base_version, strict=True)
     except ValidationError:
@@ -56,7 +56,7 @@ async def validate_ontology_impl(
     )
 
 
-def _validate_unique_ids(document: OntologyDocument) -> None:
+def check_unique_ids(document: OntologyDocument) -> None:
     schema_ids: list[str] = []
     for entity in document.entity_types:
         schema_ids.append(entity.id)
@@ -76,7 +76,7 @@ def _validate_unique_ids(document: OntologyDocument) -> None:
         )
 
 
-def _validate_references(document: OntologyDocument) -> None:
+def check_references(document: OntologyDocument) -> None:
     entity_ids = {entity.id for entity in document.entity_types}
     for relation in document.relation_types:
         if (
@@ -129,10 +129,4 @@ def canonical_ontology(document: OntologyDocument) -> bytes:
     value["coverage"] = sorted(value["coverage"], key=lambda item: item["question_id"])
     for coverage in value["coverage"]:
         coverage["schema_element_ids"] = sorted(coverage["schema_element_ids"])
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
+    return canonical_json_bytes(value)

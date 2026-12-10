@@ -1,10 +1,15 @@
-# AppFactory-244 — OSDU knowledge graph demo
+# OSDU knowledge graph demo
 
 Демо загружает воспроизводимый OSDU WKS-срез Volve в FalkorDB и дает пользователю
 AppFactory доступ к графу только на чтение через официальный FalkorDB MCP.
 
 Это OSDU-совместимый property graph, а не полноценная OSDU Data Platform и не
 RDF/OWL-онтология.
+
+**Статус:** воспроизводимое демо.
+
+**Last verified:** дата полного прогона (AppFactory E2E, Q1–Q10) в репозитории не записана;
+код влит 2026-09-18.
 
 ## Отличие от расширенного эксперимента
 
@@ -20,6 +25,8 @@ workflow агентов AppFactory. [Обзор всех эксперимент�
 
 ## Архитектура
 
+Для расчёта вектора ствола на этом графе см. [демо GNN](gnn/README.md).
+
 ```text
 OSDU Open Test Data / Volve
   -> graph_loader fetch / validate / normalize
@@ -29,7 +36,7 @@ OSDU Open Test Data / Volve
   -> workflow osdu_graph_demo в AppFactory
 ```
 
-Стек FalkorDB поднимается базовым compose из `docs/graph-db-poc/compose/`.  
+Стек FalkorDB поднимается базовым compose из `experiments/graph-database/compose/`.  
 Overlay `compose/docker-compose.osdu.yml` добавляет отдельный MCP на `:8081` с
 `FALKORDB_DEFAULT_READONLY=true` и `FALKORDB_STRICT_READONLY=true`.  
 На `:8080` остается обычный MCP того же стека (read/write); OSDU-агент к нему

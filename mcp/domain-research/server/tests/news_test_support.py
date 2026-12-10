@@ -2,7 +2,8 @@ import hashlib
 import json
 
 import httpx
-from app.news.result import finalize_news_result_impl
+from app.news.research_result import finalize_news_research_impl
+from app.query_plan import query_plan_sha256
 from app.web_source_receipts import issue_bundle_receipt
 
 BUNDLE_RECEIPT_KEY = "test-bundle-receipt-key-000000000000"
@@ -11,12 +12,63 @@ SOURCE_B = hashlib.sha256(b"https://source.test/b").hexdigest()
 MISSING = object()
 
 
+def plan() -> dict:
+    return {
+        "catalog_version": "1.0.0",
+        "queries": [
+            {
+                "id": f"q{index:02d}",
+                "text": text,
+                "language": "ru",
+                "topic": "news",
+                "search_depth": "advanced",
+                "subtopic": "production-modeling",
+                "domain_group": group,
+                "include_domains": domains,
+            }
+            for index, (text, group, domains) in enumerate(
+                [
+                    ("polymer flooding", None, []),
+                    ("polymer EOR pilot", None, []),
+                    (
+                        "polymer flooding site sweep",
+                        "ru-industry-media",
+                        ["source.test"],
+                    ),
+                    ("query four", None, []),
+                    ("query five", None, []),
+                    ("query six", None, []),
+                ],
+                1,
+            )
+        ],
+    }
+
+
 def bundle_bytes() -> bytes:
     return json.dumps(
         {
             "schema_version": 1,
             "created_at": "2026-09-17T10:00:00+00:00",
             "query": "polymer flooding",
+            "query_plan_sha256": query_plan_sha256(plan()),
+            "discovery_request_id": "disc-1",
+            "discovery_stats": {
+                "raw_rows": 12,
+                "unique_rows": 7,
+                "dropped_out_of_window": 2,
+                "returned": 7,
+                "queries": [
+                    {"id": "q01", "rows": 5, "new_rows": 5, "failed": None},
+                    {
+                        "id": "q02",
+                        "rows": 0,
+                        "new_rows": 0,
+                        "failed": "PROVIDER_UNAVAILABLE",
+                    },
+                    {"id": "q03", "rows": 7, "new_rows": 2, "failed": None},
+                ],
+            },
             "sources": [
                 {
                     "source_id": SOURCE_A,
@@ -50,6 +102,7 @@ def approved_brief() -> dict:
         "include_domains": ["source.test"],
         "exclude_domains": [],
         "formats": ["json", "html"],
+        "query_plan": plan(),
     }
 
 
@@ -132,7 +185,7 @@ class NewsObjectTransport:
             if bundle_receipt is MISSING
             else bundle_receipt
         )
-        return await finalize_news_result_impl(
+        return await finalize_news_research_impl(
             brief=approved_brief() if brief is MISSING else brief,
             decisions=reviewed_decisions() if decisions is MISSING else decisions,
             critique=(

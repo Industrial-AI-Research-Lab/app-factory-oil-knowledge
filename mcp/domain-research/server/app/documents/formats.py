@@ -3,10 +3,10 @@ from __future__ import annotations
 import csv
 import io
 import json
-import math
 from typing import Any
 
 from ..errors import ToolFailure
+from ..json_codec import canonical_json, strict_json_loads
 from . import DocumentSpec, FragmentRecord
 
 _TEXT_TYPES = {"text/plain", "text/markdown"}
@@ -64,11 +64,7 @@ def parse_document(spec: DocumentSpec, payload: bytes) -> list[FragmentRecord]:
 
 def _parse_json(text: str) -> list[FragmentRecord]:
     try:
-        value = json.loads(
-            text,
-            parse_constant=_reject_json_constant,
-            parse_float=_parse_finite_float,
-        )
+        value = strict_json_loads(text)
     except json.JSONDecodeError as exc:
         raise ToolFailure(
             "DOCUMENT_FORMAT_INVALID",
@@ -90,11 +86,7 @@ def _parse_jsonl(text: str) -> list[FragmentRecord]:
             continue
         locator = f"line:{line_number}"
         try:
-            value = json.loads(
-                line,
-                parse_constant=_reject_json_constant,
-                parse_float=_parse_finite_float,
-            )
+            value = strict_json_loads(line)
         except (json.JSONDecodeError, ValueError, RecursionError):
             raise ToolFailure(
                 "DOCUMENT_FORMAT_INVALID",
@@ -112,12 +104,7 @@ def _json_fragment(value: Any, locator: str) -> FragmentRecord:
         text = value
         metadata = {}
     else:
-        text = json.dumps(
-            value,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+        text = canonical_json(value)
         metadata = value if isinstance(value, dict) else {}
     if not text.strip():
         raise ToolFailure(
@@ -127,25 +114,10 @@ def _json_fragment(value: Any, locator: str) -> FragmentRecord:
     return FragmentRecord(locator=locator, text=text, metadata=metadata)
 
 
-def _reject_json_constant(value: str) -> None:
-    raise ValueError(value)
-
-
-def _parse_finite_float(value: str) -> float:
-    number = float(value)
-    if not math.isfinite(number):
-        raise ValueError(value)
-    return number
-
-
 def parse_json_object(value: object) -> dict[str, Any]:
     if not isinstance(value, str):
         raise TypeError("JSON object must be text")
-    parsed = json.loads(
-        value,
-        parse_constant=_reject_json_constant,
-        parse_float=_parse_finite_float,
-    )
+    parsed = strict_json_loads(value)
     if not isinstance(parsed, dict):
         raise TypeError("JSON value must be an object")
     return parsed

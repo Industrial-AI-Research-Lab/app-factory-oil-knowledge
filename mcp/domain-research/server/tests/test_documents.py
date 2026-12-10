@@ -11,13 +11,7 @@ from app.documents.search import (
 from app.errors import ToolFailure
 from document_test_support import build_single_document
 
-KNOWLEDGE_ROOT = (
-    Path(__file__).parents[4]
-    / "experiments"
-    / "deep-domain-research"
-    / "data"
-    / "knowledge"
-)
+KNOWLEDGE_ROOT = Path(__file__).parent / "fixtures" / "knowledge"
 
 
 @pytest.mark.asyncio
@@ -45,7 +39,7 @@ async def test_document_search_returns_exact_saved_fragment(httpx_mock):
     fixture_paths = {
         "chunks.jsonl": KNOWLEDGE_ROOT / "chunks.jsonl",
         "documents.csv": KNOWLEDGE_ROOT / "documents.csv",
-        "brief.md": KNOWLEDGE_ROOT / "auxiliary" / "brief.md",
+        "brief.md": KNOWLEDGE_ROOT / "brief.md",
     }
     for source in sources:
         httpx_mock.add_response(
@@ -86,7 +80,7 @@ async def test_document_search_returns_exact_saved_fragment(httpx_mock):
     )
 
     assert indexed.document_count == 3
-    assert indexed.fragment_count >= 116
+    assert indexed.fragment_count == 8
     assert indexed.schema_version == 1
     assert indexed.sha256 == hashlib.sha256(uploaded_index).hexdigest()
     assert "interfacial tension" in fragments.fragments[0].text.casefold()

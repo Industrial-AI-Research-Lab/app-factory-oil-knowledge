@@ -15,7 +15,7 @@ from typing import Any, Mapping
 
 
 ROOT = Path(__file__).resolve().parents[1]
-GRAPH_DEMO_HELPERS = ROOT.parent.parent / "docs" / "graph-db-poc" / "demo"
+GRAPH_DEMO_HELPERS = ROOT.parent.parent / "experiments" / "graph-database" / "scripts" / "demo"
 SMOKE_DIR = ROOT / "smoke"
 for path in (ROOT, GRAPH_DEMO_HELPERS, SMOKE_DIR):
     if str(path) not in sys.path:

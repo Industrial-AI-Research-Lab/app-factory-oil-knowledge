@@ -1,15 +1,13 @@
 import asyncio
-import json
+import hashlib
 
 import httpx
 import pytest
 from app.errors import ToolFailure
 from app.server import mcp
 from app.web_source_transport import download_bundle
-from app.web_sources import ExtractRequest, extract_web_pages_impl
 from fastmcp import Client
-
-BUNDLE_RECEIPT_KEY = "test-bundle-receipt-key-000000000000"
+from test_web_snapshot import Transports, evidence_for, request, snapshot
 
 
 class StubTransport:
@@ -21,138 +19,6 @@ class StubTransport:
         return self.responses.get(
             (request.method, str(request.url)), httpx.Response(404)
         )
-
-
-def _payload(*, published_date: str | None = None) -> dict:
-    return {
-        "results": [
-            {
-                "url": "https://source.test/a",
-                "title": "Primary source",
-                "published_date": published_date,
-                "raw_content": "exact evidence",
-            }
-        ],
-        "failed_results": [],
-    }
-
-
-@pytest.mark.asyncio
-async def test_extract_returns_bounded_previews_and_media_type():
-    tavily = StubTransport(
-        {
-            ("POST", "https://api.tavily.test/extract"): httpx.Response(
-                200, json=_payload()
-            )
-        }
-    )
-    objects = StubTransport(
-        {("PUT", "https://objects.test/put?signature=secret"): httpx.Response(200)}
-    )
-    async with tavily.client, objects.client:
-        result = await extract_web_pages_impl(
-            ExtractRequest(
-                urls=["https://source.test/a"],
-                upload_url="https://objects.test/put?signature=secret",
-            ),
-            tavily.client,
-            objects.client,
-            api_key="test-key",
-            bundle_receipt_key=BUNDLE_RECEIPT_KEY,
-            base_url="https://api.tavily.test",
-        )
-
-    assert result.media_type == "application/json"
-    assert result.previews == [
-        {
-            "source_id": "27a119cbb62b7b4d1c9badafb5020c9bc7fc38fd9b801f5427c08402ba0bf09b",
-            "text": "exact evidence",
-            "truncated": False,
-        }
-    ]
-
-
-@pytest.mark.asyncio
-async def test_extract_normalizes_provider_publication_date():
-    tavily = StubTransport(
-        {
-            ("POST", "https://api.tavily.test/extract"): httpx.Response(
-                200, json=_payload(published_date="Wed, 11 Mar 2026 00:00:00 GMT")
-            )
-        }
-    )
-    uploaded: list[bytes] = []
-
-    def object_handler(request: httpx.Request) -> httpx.Response:
-        uploaded.append(request.content)
-        return httpx.Response(200)
-
-    objects = httpx.AsyncClient(transport=httpx.MockTransport(object_handler))
-    async with tavily.client, objects:
-        await extract_web_pages_impl(
-            ExtractRequest(
-                urls=["https://source.test/a"],
-                upload_url="https://objects.test/put?signature=secret",
-            ),
-            tavily.client,
-            objects,
-            api_key="test-key",
-            bundle_receipt_key=BUNDLE_RECEIPT_KEY,
-            base_url="https://api.tavily.test",
-        )
-
-    assert json.loads(uploaded[0])["sources"][0]["published_date"] == "2026-03-11"
-
-
-@pytest.mark.asyncio
-async def test_extract_maps_malformed_failed_result_url_to_provider_error():
-    payload = _payload()
-    payload["failed_results"] = [{"url": "not a URL"}]
-    tavily = StubTransport(
-        {("POST", "https://api.tavily.test/extract"): httpx.Response(200, json=payload)}
-    )
-    objects = StubTransport({})
-    async with tavily.client, objects.client:
-        with pytest.raises(ToolFailure) as caught:
-            await extract_web_pages_impl(
-                ExtractRequest(
-                    urls=["https://source.test/a"],
-                    upload_url="https://objects.test/put?signature=secret",
-                ),
-                tavily.client,
-                objects.client,
-                api_key="test-key",
-                bundle_receipt_key=BUNDLE_RECEIPT_KEY,
-                base_url="https://api.tavily.test",
-            )
-
-    assert caught.value.code == "PROVIDER_RESPONSE_INVALID"
-
-
-@pytest.mark.asyncio
-async def test_extract_rejects_final_bundle_larger_than_reader_limit():
-    payload = _payload()
-    payload["results"][0]["raw_content"] = "x" * 400
-    tavily = StubTransport(
-        {("POST", "https://api.tavily.test/extract"): httpx.Response(200, json=payload)}
-    )
-    objects = StubTransport({})
-    async with tavily.client, objects.client:
-        with pytest.raises(ToolFailure) as caught:
-            await extract_web_pages_impl(
-                ExtractRequest(
-                    urls=["https://source.test/a"],
-                    upload_url="https://objects.test/put?signature=secret",
-                ),
-                tavily.client,
-                objects.client,
-                api_key="test-key",
-                bundle_receipt_key=BUNDLE_RECEIPT_KEY,
-                base_url="https://api.tavily.test",
-                max_bundle_bytes=400,
-            )
-
-    assert caught.value.code == "SOURCE_TOO_LARGE"
 
 
 @pytest.mark.asyncio
@@ -177,14 +43,10 @@ async def test_signed_object_failure_returns_stable_error():
 
 
 @pytest.mark.asyncio
-async def test_mcp_tools_translate_raw_wire_errors_to_structured_input_errors():
+async def test_snapshot_reader_translates_raw_wire_errors_to_structured_input_error():
     async with Client(mcp) as client:
-        extract = await client.call_tool(
-            "extract_web_pages",
-            {"urls": "not-a-list", "upload_url": "https://objects.test/put"},
-        )
-        read = await client.call_tool(
-            "read_web_fragments",
+        result = await client.call_tool(
+            "read_web_snapshot",
             {
                 "bundle_url": "https://objects.test/get",
                 "source_ids": ["a"],
@@ -193,12 +55,11 @@ async def test_mcp_tools_translate_raw_wire_errors_to_structured_input_errors():
             },
         )
 
-    for result in (extract, read):
-        assert result.is_error is False
-        assert set(result.structured_content) == {"status", "request_id", "error"}
-        assert result.structured_content["status"] == "error"
-        assert len(result.structured_content["request_id"]) == 32
-        assert result.structured_content["error"]["code"] == "INPUT_INVALID"
+    assert result.is_error is False
+    assert set(result.structured_content) == {"status", "request_id", "error"}
+    assert result.structured_content["status"] == "error"
+    assert len(result.structured_content["request_id"]) == 32
+    assert result.structured_content["error"]["code"] == "INPUT_INVALID"
 
 
 @pytest.mark.asyncio
@@ -247,12 +108,16 @@ async def test_signed_bundle_download_rejects_encoded_response():
     assert caught.value.code == "SOURCE_ENCODING_UNSUPPORTED"
 
 
-def test_extract_rejects_query_larger_than_canonical_bundle_metadata_limit():
-    with pytest.raises(ToolFailure) as caught:
-        ExtractRequest(
-            urls=["https://source.test/a"],
-            upload_url="https://objects.test/put?signature=secret",
-            query="x" * 401,
-        )
+@pytest.mark.asyncio
+async def test_snapshot_returns_bounded_previews_and_media_type():
+    url = "https://x.test/0"
+    result = await snapshot(Transports(), request(evidence_for([url])))
 
-    assert caught.value.code == "INPUT_INVALID"
+    assert result.media_type == "application/json"
+    assert result.previews == [
+        {
+            "source_id": hashlib.sha256(url.encode()).hexdigest(),
+            "text": f"Body of {url}",
+            "truncated": False,
+        }
+    ]

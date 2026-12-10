@@ -6,7 +6,7 @@
 
 - Docker Desktop запущен;
 - MongoDB доступна на `127.0.0.1:27017`;
-- подготовлены `src/venv` и `src/.env` по [local-dev-setup.md](../../docs/local-dev-setup.md);
+- подготовлены `src/venv` и `src/.env` по [local-development.md](../../handbook/getting-started/local-development.md);
 - в `src/.env` есть `EXTERNAL_MCP_ALLOW_LOCAL_ENDPOINTS=true`;
 - backend для этого демо слушаем на `8010`.
 
@@ -49,7 +49,7 @@ src\venv\Scripts\python.exe -m pip install `
 
 ```powershell
 docker compose `
-  -f docs\graph-db-poc\compose\docker-compose.yml `
+  -f experiments\graph-database\compose\docker-compose.yml `
   -f experiments\osdu-knowledge-graph\compose\docker-compose.osdu.yml `
   up -d
 ```
@@ -129,7 +129,7 @@ $env:OSDU_DEMO_EMAIL = $osduCredential.UserName
 $env:OSDU_DEMO_PASSWORD = $osduCredential.GetNetworkCredential().Password
 ```
 
-Типичные локальные значения (если стенд поднимали по `local-dev-setup.md`):
+Типичные локальные значения (если стенд поднимали по `handbook/getting-started/local-development.md`):
 root `admin@localhost` / `localdev123`; для OSDU-tenant можно задать, например,
 `osdu-demo@localhost` / `localdev123` (пароль тот, что введете в `Get-Credential`).
 
@@ -236,7 +236,7 @@ Backend и frontend: `Ctrl+C`.
 
 ```powershell
 docker compose `
-  -f docs\graph-db-poc\compose\docker-compose.yml `
+  -f experiments\graph-database\compose\docker-compose.yml `
   -f experiments\osdu-knowledge-graph\compose\docker-compose.osdu.yml `
   down
 ```

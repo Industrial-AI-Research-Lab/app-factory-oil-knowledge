@@ -1,8 +1,11 @@
 services:
   semantic-mapping:
-    build: .
+    image: semantic-mapping-mcp:1.1.0
+    build:
+      context: ..
+      dockerfile: semantic-mapping/server/Dockerfile
     ports:
-      - "127.0.0.1:18080:8080"
+      - "127.0.0.1:${SEMANTIC_PUBLISHED_PORT:-18085}:8080"
     cpus: 2.0
     mem_limit: 1g
     pids_limit: 256
@@ -10,23 +13,44 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     environment:
-      DB_CONFIG: "${DB_CONFIG:-}"
-      EMBEDDING_HOST_CATEGORIES: "${EMBEDDING_HOST_CATEGORIES:-http://embedder/embed}"
-      EMBEDDING_HOST_TASKS: "${EMBEDDING_HOST_TASKS:-http://embedder/embed}"
-      EMBEDDING_HOST_HIERARCHIES: "${EMBEDDING_HOST_HIERARCHIES:-http://embedder/embed}"
-      EMBEDDING_ACCESS_TOKEN: "${EMBEDDING_ACCESS_TOKEN:-}"
-      TOP_K_NAMES: "${TOP_K_NAMES:-1}"
-      TOP_K_CATEGORIES: "${TOP_K_CATEGORIES:-5}"
-      CATEGORY_ID_FIELD: "${CATEGORY_ID_FIELD:-category_id}"
-      CATEGORY_NAME_FIELD: "${CATEGORY_NAME_FIELD:-category_name}"
-      BATCH_SIZE_CATEGORIES: "${BATCH_SIZE_CATEGORIES:-32}"
-      BATCH_SIZE_TASKS: "${BATCH_SIZE_TASKS:-32}"
-    # TCP liveness only: must not depend on settings/env — with empty DB_CONFIG
-    # load_runtime_settings() always fails and the container would never
-    # become healthy. Readiness (TEI/PG reachability) is smoke's job, not this.
+      # normative-catalog/v1 file INSIDE the container; the operator mounts it (e.g. compose.override.yaml). Required.
+      SEMANTIC_NORMATIVE_CATALOG: "${SEMANTIC_NORMATIVE_CATALOG:-}"
+      # Loopback-only DNS rebinding protection by default; comma-separated
+      # overrides for deployments behind a known host/origin (never baked
+      # into the image). Empty values keep the loopback defaults.
+      MCP_ALLOWED_HOSTS: "${MCP_ALLOWED_HOSTS:-}"
+      MCP_ALLOWED_ORIGINS: "${MCP_ALLOWED_ORIGINS:-}"
+      # Published port above; host clients send it as Host, which the loopback default accepts.
+      MCP_PUBLISHED_PORT: "${SEMANTIC_PUBLISHED_PORT:-18085}"
+      SEMANTIC_ARTIFACT_BUCKET: "${SEMANTIC_ARTIFACT_BUCKET:-}"
+      SEMANTIC_ARTIFACT_PREFIX: "${SEMANTIC_ARTIFACT_PREFIX:-semantic-mapping}"
+      SEMANTIC_ARTIFACT_MAX_BYTES: "${SEMANTIC_ARTIFACT_MAX_BYTES:-10000000}"
+      SEMANTIC_S3_READ_TIMEOUT: "${SEMANTIC_S3_READ_TIMEOUT:-15}"
+      AWS_ENDPOINT_URL: "${AWS_ENDPOINT_URL:-}"
+      AWS_DEFAULT_REGION: "${AWS_DEFAULT_REGION:-us-east-1}"
+      AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}"
+      AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:-}"
+      AWS_SESSION_TOKEN: "${AWS_SESSION_TOKEN:-}"
+      # jev (default) or chat; the key of the selected service is required.
+      SEMANTIC_CHOICE_API: "${SEMANTIC_CHOICE_API:-}"
+      CHAT_API_KEY: "${CHAT_API_KEY:-}"
+      CHAT_BASE_URL: "${CHAT_BASE_URL:-}"
+      CHAT_MODEL: "${CHAT_MODEL:-}"
+      TYPESAFE_API_KEY: "${TYPESAFE_API_KEY:-}"
+      TYPESAFE_BASE_URL: "${TYPESAFE_BASE_URL:-https://api.typesafe.ai}"
+      JEV_MODEL: "${JEV_MODEL:-jev-1.13.0}"
+      JEV_MIN_CONFIDENCE: "${JEV_MIN_CONFIDENCE:-0.85}"
+      JEV_OPTIONS_PER_CALL: "${JEV_OPTIONS_PER_CALL:-24}"
+      JEV_CONCURRENCY: "${JEV_CONCURRENCY:-2}"
+      JEV_TIMEOUT_SECONDS: "${JEV_TIMEOUT_SECONDS:-15}"
+      JEV_TOTAL_SECONDS: "${JEV_TOTAL_SECONDS:-300}"
+      MCP_STATELESS_HTTP: "${MCP_STATELESS_HTTP:-}"
+    # TCP liveness only: the container listens even when its configuration is incomplete.
     healthcheck:
       test:
         [

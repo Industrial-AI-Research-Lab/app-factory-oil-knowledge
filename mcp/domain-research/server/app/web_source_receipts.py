@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import base64
-import hashlib
 import hmac
 import re
 
+from .discovery_receipts import mac_receipt
 from .errors import ToolFailure
 
 _RECEIPT_PATTERN = re.compile(r"v1\.[A-Za-z0-9_-]{43}")
@@ -21,11 +20,7 @@ def valid_bundle_sha256(value: object) -> bool:
 
 
 def issue_bundle_receipt(bundle_sha256: str, signing_key: str | bytes) -> str:
-    digest = bytes.fromhex(bundle_sha256)
-    key = signing_key.encode("utf-8") if isinstance(signing_key, str) else signing_key
-    signature = hmac.new(key, _RECEIPT_DOMAIN + digest, hashlib.sha256).digest()
-    encoded = base64.urlsafe_b64encode(signature).decode("ascii").rstrip("=")
-    return f"v1.{encoded}"
+    return mac_receipt(_RECEIPT_DOMAIN, bytes.fromhex(bundle_sha256), signing_key)
 
 
 def verify_bundle_receipt(

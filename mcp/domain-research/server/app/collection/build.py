@@ -4,15 +4,17 @@ import asyncio
 import hashlib
 import json
 
-from pydantic import ValidationError
 from typing_extensions import TypedDict
 
+from ..artifact_cache import download_bytes, local_artifact
 from ..config import Settings
 from ..errors import ToolFailure
 from ..fact_models import Fact, parse_facts
-from ..facts import _parse_ontology, _validate_facts
-from ..http_io import download_bytes, temporary_call_directory, upload_bytes
+from ..facts.against_ontology import check_facts_against_ontology
+from ..http_io import temporary_call_directory, upload_bytes
+from ..json_codec import canonical_json_bytes
 from ..ontology.models import OntologyDocument
+from ..ontology.parse import parse_approved_ontology
 from . import SCHEMA_VERSION, BuildCollectionResult
 from .merge import STRICT, merge_facts, parse_entity_merge
 from .storage import build_database
@@ -35,71 +37,61 @@ async def build_collection_impl(
     policy = parse_entity_merge(entity_merge)
     references = _batch_references(fact_batches)
     settings = Settings.from_env()
-    index_bytes = await download_bytes(
+    async with local_artifact(
         index_url,
         max_bytes=settings.max_download_bytes,
         expected_sha256=expected_index_sha256,
-    )
-    ontology_bytes = await download_bytes(
-        ontology_url,
-        max_bytes=settings.max_download_bytes,
-        expected_sha256=expected_ontology_sha256,
-    )
-    batch_bytes = [
-        await download_bytes(
-            reference["url"],
+    ) as index:
+        ontology_bytes = await download_bytes(
+            ontology_url,
             max_bytes=settings.max_download_bytes,
-            expected_sha256=reference["expected_sha256"],
+            expected_sha256=expected_ontology_sha256,
         )
-        for reference in references
-    ]
-    ontology = _parse_ontology(ontology_bytes)
-    parsed = _parse_batches(
-        batch_bytes,
-        hashlib.sha256(index_bytes).hexdigest(),
-        hashlib.sha256(ontology_bytes).hexdigest(),
-        ontology,
-    )
-    merged = merge_facts(parsed, policy)
-    batch_sha256s = sorted(
-        hashlib.sha256(payload).hexdigest() for payload in batch_bytes
-    )
-    fingerprint = _input_fingerprint(
-        hashlib.sha256(index_bytes).hexdigest(),
-        hashlib.sha256(ontology_bytes).hexdigest(),
-        batch_sha256s,
-    )
-    with temporary_call_directory() as directory:
-        index_path = directory / "documents.sqlite3"
-        collection_path = directory / "collection.sqlite3"
-        await asyncio.to_thread(index_path.write_bytes, index_bytes)
-        metadata = {
-            "schema_version": SCHEMA_VERSION,
-            "ontology_id": ontology.ontology_id,
-            "ontology_version": ontology.version,
-            "index_sha256": hashlib.sha256(index_bytes).hexdigest(),
-            "ontology_sha256": hashlib.sha256(ontology_bytes).hexdigest(),
-            "fact_batch_sha256s": batch_sha256s,
-            "input_fingerprint": fingerprint,
-        }
-        if policy != STRICT:
-            metadata["entity_merge"] = policy
-            metadata["merged_entity_count"] = merged.merged_entities
-            metadata["entity_property_conflicts"] = merged.property_conflicts
-        counts = await asyncio.to_thread(
-            build_database,
-            index_path,
-            collection_path,
-            merged.facts,
-            metadata,
+        batch_bytes = [
+            await download_bytes(
+                reference["url"],
+                max_bytes=settings.max_download_bytes,
+                expected_sha256=reference["expected_sha256"],
+            )
+            for reference in references
+        ]
+        ontology_sha256 = hashlib.sha256(ontology_bytes).hexdigest()
+        ontology = parse_approved_ontology(ontology_bytes)
+        parsed = _parse_batches(batch_bytes, index.sha256, ontology_sha256, ontology)
+        merged = merge_facts(parsed, policy)
+        batch_sha256s = sorted(
+            hashlib.sha256(payload).hexdigest() for payload in batch_bytes
         )
-        if policy != STRICT:
-            counts = {
-                **counts,
-                "merged_entities": merged.merged_entities,
-                "property_conflicts": len(merged.property_conflicts),
+        fingerprint = _input_fingerprint(index.sha256, ontology_sha256, batch_sha256s)
+        with temporary_call_directory() as directory:
+            collection_path = directory / "collection.sqlite3"
+            metadata = {
+                "schema_version": SCHEMA_VERSION,
+                "ontology_id": ontology.ontology_id,
+                "ontology_version": ontology.version,
+                "index_sha256": index.sha256,
+                "ontology_sha256": ontology_sha256,
+                "fact_batch_sha256s": batch_sha256s,
+                "input_fingerprint": fingerprint,
             }
-        payload = await asyncio.to_thread(collection_path.read_bytes)
+            if policy != STRICT:
+                metadata["entity_merge"] = policy
+                metadata["merged_entity_count"] = merged.merged_entities
+                metadata["entity_property_conflicts"] = merged.property_conflicts
+            counts = await asyncio.to_thread(
+                build_database,
+                index.path,
+                collection_path,
+                merged.facts,
+                metadata,
+            )
+            if policy != STRICT:
+                counts = {
+                    **counts,
+                    "merged_entities": merged.merged_entities,
+                    "property_conflicts": len(merged.property_conflicts),
+                }
+            payload = await asyncio.to_thread(collection_path.read_bytes)
     upload = await upload_bytes(
         upload_url, payload, content_type="application/x-sqlite3"
     )
@@ -107,8 +99,8 @@ async def build_collection_impl(
         schema_version=SCHEMA_VERSION,
         ontology_id=ontology.ontology_id,
         ontology_version=ontology.version,
-        index_sha256=hashlib.sha256(index_bytes).hexdigest(),
-        ontology_sha256=hashlib.sha256(ontology_bytes).hexdigest(),
+        index_sha256=index.sha256,
+        ontology_sha256=ontology_sha256,
         fact_batch_sha256s=batch_sha256s,
         input_fingerprint=fingerprint,
         counts=counts,
@@ -143,46 +135,65 @@ def _parse_batches(
     for payload in payloads:
         try:
             value = json.loads(payload.decode("utf-8"))
-            if (
-                not isinstance(value, dict)
-                or set(value)
-                != {
-                    "schema_version",
-                    "index_sha256",
-                    "ontology_sha256",
-                    "ontology_id",
-                    "ontology_version",
-                    "facts",
-                }
-                or value["schema_version"] != 1
-                or value["index_sha256"] != index_sha256
-                or value["ontology_sha256"] != ontology_sha256
-                or value["ontology_id"] != ontology.ontology_id
-                or value["ontology_version"] != ontology.version
-            ):
-                raise ValueError("batch metadata does not match inputs")
-            batch_facts = parse_facts(value["facts"])
-            _validate_facts(batch_facts, ontology)
-            batches.append((hashlib.sha256(payload).hexdigest(), batch_facts))
-        except (UnicodeDecodeError, ValueError, TypeError, ValidationError):
+        except (UnicodeDecodeError, ValueError):
             raise ToolFailure(
-                "FACT_SCHEMA_INVALID",
-                "Approved fact batch does not match schema version 1",
+                "FACT_SCHEMA_INVALID", "Approved fact batch is not a JSON document"
             ) from None
+        _check_batch_envelope(value, index_sha256, ontology_sha256, ontology)
+        batch_facts = parse_facts(value["facts"])
+        check_facts_against_ontology(batch_facts, ontology)
+        batches.append((hashlib.sha256(payload).hexdigest(), batch_facts))
     return batches
+
+
+BATCH_FIELDS = frozenset(
+    {
+        "schema_version",
+        "index_sha256",
+        "ontology_sha256",
+        "ontology_id",
+        "ontology_version",
+        "facts",
+    }
+)
+
+
+def _check_batch_envelope(
+    value: object, index_sha256: str, ontology_sha256: str, ontology: OntologyDocument
+) -> None:
+    if not isinstance(value, dict) or set(value) != BATCH_FIELDS:
+        raise ToolFailure(
+            "FACT_SCHEMA_INVALID",
+            "Approved fact batch must be an object with exactly the fields "
+            + ", ".join(sorted(BATCH_FIELDS)),
+        )
+    mismatches = {
+        "schema_version": value["schema_version"] != 1,
+        "index_sha256": value["index_sha256"] != index_sha256,
+        "ontology_sha256": value["ontology_sha256"] != ontology_sha256,
+        "ontology_id": value["ontology_id"] != ontology.ontology_id,
+        "ontology_version": value["ontology_version"] != ontology.version,
+    }
+    wrong = [field for field, mismatch in mismatches.items() if mismatch]
+    if wrong:
+        raise ToolFailure(
+            "FACT_SCHEMA_INVALID",
+            "Approved fact batch does not match the pinned inputs in "
+            + ", ".join(wrong)
+            + ": validate the batch again against the current index and approved ontology",
+        )
 
 
 def _input_fingerprint(
     index_sha256: str, ontology_sha256: str, batches: list[str]
 ) -> str:
-    value = json.dumps(
+    value = canonical_json_bytes(
         {
             "schema_version": SCHEMA_VERSION,
             "index_sha256": index_sha256,
             "ontology_sha256": ontology_sha256,
             "fact_batch_sha256s": sorted(batches),
         },
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode()
+        ensure_ascii=True,
+    )
     return hashlib.sha256(value).hexdigest()

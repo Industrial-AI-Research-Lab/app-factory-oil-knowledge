@@ -7,25 +7,13 @@ from app.errors import ToolFailure
 from app.facts import validate_fact_batch_impl
 from app.ontology.validation import validate_ontology_impl
 from knowledge_test_support import (
+    approved_inputs,
     fact_fixture,
     indexed_fragment,
     ontology_fixture,
     sha256,
     valid_facts,
 )
-
-
-async def approved_inputs(httpx_mock):
-    index_bytes, fragment_id, fragment_text = await indexed_fragment(httpx_mock)
-    httpx_mock.add_response(method="PUT", url="https://objects.test/ontology-upload")
-    await validate_ontology_impl(
-        ontology_fixture(),
-        "https://objects.test/ontology-upload",
-    )
-    ontology_bytes = httpx_mock.get_requests()[-1].content
-    httpx_mock.add_response(url="https://objects.test/index", content=index_bytes)
-    httpx_mock.add_response(url="https://objects.test/ontology", content=ontology_bytes)
-    return index_bytes, ontology_bytes, fragment_id, fragment_text
 
 
 def _document_index_bytes(
@@ -59,12 +47,12 @@ def _document_index_bytes(
 @pytest.mark.asyncio
 async def test_fact_batch_rejects_unknown_entity_type(httpx_mock):
     index_bytes, ontology_bytes, fragment_id, fragment_text = await approved_inputs(
-        httpx_mock
+        httpx_mock, serve=True
     )
     fact = fact_fixture(fragment_id, fragment_text)
     fact["type_id"] = "missing"
 
-    with pytest.raises(ToolFailure, match="FACT_TYPE_UNKNOWN"):
+    with pytest.raises(ToolFailure, match="FACT_TYPE_UNKNOWN") as caught:
         await validate_fact_batch_impl(
             "https://objects.test/index",
             sha256(index_bytes),
@@ -73,17 +61,18 @@ async def test_fact_batch_rejects_unknown_entity_type(httpx_mock):
             [fact],
             "https://objects.test/facts-upload",
         )
+    assert repr(fact["id"]) in caught.value.public_message
 
 
 @pytest.mark.asyncio
 async def test_fact_batch_rejects_unknown_entity_property(httpx_mock):
     index_bytes, ontology_bytes, fragment_id, fragment_text = await approved_inputs(
-        httpx_mock
+        httpx_mock, serve=True
     )
     fact = fact_fixture(fragment_id, fragment_text)
     fact["properties"] = {"recipe.missing": "Sample A"}
 
-    with pytest.raises(ToolFailure, match="FACT_TYPE_UNKNOWN"):
+    with pytest.raises(ToolFailure, match="FACT_TYPE_UNKNOWN") as caught:
         await validate_fact_batch_impl(
             "https://objects.test/index",
             sha256(index_bytes),
@@ -92,17 +81,18 @@ async def test_fact_batch_rejects_unknown_entity_property(httpx_mock):
             [fact],
             "https://objects.test/facts-upload",
         )
+    assert repr(fact["id"]) in caught.value.public_message
 
 
 @pytest.mark.asyncio
 async def test_fact_batch_rejects_unknown_observation_condition(httpx_mock):
     index_bytes, ontology_bytes, fragment_id, fragment_text = await approved_inputs(
-        httpx_mock
+        httpx_mock, serve=True
     )
     fact = valid_facts(fragment_id, fragment_text)[3]
     fact["conditions"] = {"missing": 75}
 
-    with pytest.raises(ToolFailure, match="FACT_TYPE_UNKNOWN"):
+    with pytest.raises(ToolFailure, match="FACT_TYPE_UNKNOWN") as caught:
         await validate_fact_batch_impl(
             "https://objects.test/index",
             sha256(index_bytes),
@@ -111,17 +101,18 @@ async def test_fact_batch_rejects_unknown_observation_condition(httpx_mock):
             [fact],
             "https://objects.test/facts-upload",
         )
+    assert repr(fact["id"]) in caught.value.public_message
 
 
 @pytest.mark.asyncio
 async def test_fact_batch_rejects_missing_required_property(httpx_mock):
     index_bytes, ontology_bytes, fragment_id, fragment_text = await approved_inputs(
-        httpx_mock
+        httpx_mock, serve=True
     )
     fact = fact_fixture(fragment_id, fragment_text)
     fact["properties"] = {}
 
-    with pytest.raises(ToolFailure, match="FACT_SCHEMA_INVALID"):
+    with pytest.raises(ToolFailure, match="FACT_SCHEMA_INVALID") as caught:
         await validate_fact_batch_impl(
             "https://objects.test/index",
             sha256(index_bytes),
@@ -130,6 +121,7 @@ async def test_fact_batch_rejects_missing_required_property(httpx_mock):
             [fact],
             "https://objects.test/facts-upload",
         )
+    assert repr(fact["id"]) in caught.value.public_message
 
 
 @pytest.mark.asyncio

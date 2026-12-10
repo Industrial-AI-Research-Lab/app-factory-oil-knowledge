@@ -1,0 +1,6 @@
+mcp[cli]==1.23.3
+pydantic==2.11.9
+pydantic-settings>=2.11
+requests>=2.31
+uvicorn[standard]>=0.30.0
+boto3>=1.34

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import sqlite3
+
 import pytest
 from app.collection.build import build_collection_impl
 from app.collection.storage import build_database
@@ -8,7 +11,13 @@ from app.fact_models import parse_facts
 from app.facts import validate_fact_batch_impl
 from app.ontology.validation import validate_ontology_impl
 from document_test_support import build_single_document
-from knowledge_test_support import ontology_fixture, sha256, valid_facts
+from knowledge_test_support import (
+    indexed_fragment,
+    ontology_fixture,
+    read_single_fragment,
+    sha256,
+    valid_facts,
+)
 
 
 async def _approved_artifacts(httpx_mock):
@@ -27,20 +36,7 @@ async def _approved_artifacts(httpx_mock):
 
 
 async def _fact_batch(httpx_mock, index_bytes, ontology_bytes):
-    import sqlite3
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as directory:
-        index_path = Path(directory) / "index.sqlite3"
-        index_path.write_bytes(index_bytes)
-        connection = sqlite3.connect(index_path)
-        try:
-            fragment_id, text = connection.execute(
-                "SELECT fragment_id, text FROM fragments"
-            ).fetchone()
-        finally:
-            connection.close()
+    fragment_id, text = read_single_fragment(index_bytes)
     httpx_mock.add_response(url="https://objects.test/index", content=index_bytes)
     httpx_mock.add_response(url="https://objects.test/ontology", content=ontology_bytes)
     httpx_mock.add_response(method="PUT", url="https://objects.test/batch-upload")
@@ -157,19 +153,11 @@ async def test_build_checks_batch_checksum_before_parsing(httpx_mock):
 async def test_database_build_rolls_back_schema_when_fact_insert_fails(
     httpx_mock, tmp_path
 ):
-    import sqlite3
-
     index_bytes, _ = await _approved_artifacts(httpx_mock)
     index_path = tmp_path / "index.sqlite3"
     collection_path = tmp_path / "collection.sqlite3"
     index_path.write_bytes(index_bytes)
-    connection = sqlite3.connect(index_path)
-    try:
-        fragment_id, text = connection.execute(
-            "SELECT fragment_id, text FROM fragments"
-        ).fetchone()
-    finally:
-        connection.close()
+    fragment_id, text = read_single_fragment(index_bytes)
     facts = parse_facts(valid_facts(fragment_id, text))
 
     with pytest.raises(ToolFailure, match="COLLECTION_INVALID"):
@@ -185,3 +173,48 @@ async def test_database_build_rolls_back_schema_when_fact_insert_fails(
         )
     finally:
         connection.close()
+
+
+@pytest.mark.asyncio
+async def test_build_rejects_foreign_fragment_with_the_fact_named(httpx_mock, tmp_path):
+    index_bytes, fragment_id, text = await indexed_fragment(httpx_mock)
+    index_path = tmp_path / "index.sqlite3"
+    index_path.write_bytes(index_bytes)
+    facts = valid_facts(fragment_id, text)
+    facts[0]["evidence"]["source_id"] = "other"
+
+    with pytest.raises(ToolFailure, match="FACT_SOURCE_INVALID") as caught:
+        build_database(
+            index_path, tmp_path / "collection.sqlite3", parse_facts(facts), {}
+        )
+
+    assert repr(facts[0]["id"]) in caught.value.public_message
+    assert "does not own its fragment" in caught.value.public_message
+
+
+@pytest.mark.asyncio
+async def test_build_names_the_pin_that_does_not_match(httpx_mock):
+    index_bytes, ontology_bytes = await _approved_artifacts(httpx_mock)
+    batch = json.loads(await _fact_batch(httpx_mock, index_bytes, ontology_bytes))
+    batch["ontology_sha256"] = "0" * 64
+    batch_bytes = json.dumps(batch).encode()
+    httpx_mock.add_response(url="https://objects.test/index", content=index_bytes)
+    httpx_mock.add_response(url="https://objects.test/ontology", content=ontology_bytes)
+    httpx_mock.add_response(url="https://objects.test/batch", content=batch_bytes)
+
+    with pytest.raises(ToolFailure, match="FACT_SCHEMA_INVALID") as caught:
+        await build_collection_impl(
+            "https://objects.test/index",
+            sha256(index_bytes),
+            "https://objects.test/ontology",
+            sha256(ontology_bytes),
+            [
+                {
+                    "url": "https://objects.test/batch",
+                    "expected_sha256": sha256(batch_bytes),
+                }
+            ],
+            "https://objects.test/collection",
+        )
+
+    assert "ontology_sha256" in caught.value.public_message

@@ -153,7 +153,6 @@ class WebSearchResult(BaseModel):
     published_date: date | None
     score: float = Field(allow_inf_nan=False)
     snippet: SearchResultSnippet
-    search_receipt: str | None = None
 
 
 class WebSearchResponse(BaseModel):
@@ -164,36 +163,3 @@ class WebSearchResponse(BaseModel):
     provider_request_id: RequestIdentifier | None
     filters: WebSearchFilters
     results: list[WebSearchResult] = Field(max_length=20)
-
-
-class WebSearchErrorDetail(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    code: Annotated[str, StringConstraints(min_length=1, max_length=64)]
-    message: Annotated[str, StringConstraints(min_length=1, max_length=512)]
-
-
-class WebSearchToolResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    status: Literal["ok", "error"]
-    request_id: RequestIdentifier
-    provider_request_id: RequestIdentifier | None = None
-    filters: WebSearchFilters | None = None
-    results: Annotated[list[WebSearchResult], Field(max_length=20)] | None = None
-    error: WebSearchErrorDetail | None = None
-
-    @model_validator(mode="after")
-    def payload_matches_status(self) -> WebSearchToolResponse:
-        if self.status == "ok":
-            if self.filters is None or self.results is None or self.error is not None:
-                raise ValueError("successful response must contain only success fields")
-        elif (
-            any(
-                value is not None
-                for value in (self.provider_request_id, self.filters, self.results)
-            )
-            or self.error is None
-        ):
-            raise ValueError("error response must contain only error fields")
-        return self

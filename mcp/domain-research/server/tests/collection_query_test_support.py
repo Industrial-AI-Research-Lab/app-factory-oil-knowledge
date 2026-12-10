@@ -1,29 +1,59 @@
 import sqlite3
 
+from app.collection.schema import create_statements
+
 
 def collection_payload(tmp_path):
     path = tmp_path / "collection.sqlite3"
     connection = sqlite3.connect(path)
     try:
-        connection.executescript("""
-            PRAGMA user_version = 1;
-            CREATE TABLE metadata (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
-            CREATE TABLE nodes (node_id TEXT PRIMARY KEY, source_id TEXT, fragment_id TEXT);
-            CREATE TABLE relations (relation_id TEXT PRIMARY KEY, source_node_id TEXT, target_node_id TEXT, source_id TEXT, fragment_id TEXT);
-            CREATE TABLE observations (observation_id TEXT PRIMARY KEY);
-            CREATE TABLE fragments (fragment_id TEXT PRIMARY KEY, source_id TEXT, locator TEXT, text TEXT);
-            CREATE TABLE source_status (source_id TEXT PRIMARY KEY, filename TEXT, content_type TEXT, status TEXT);
-            INSERT INTO metadata VALUES ('schema_version', '1');
-            INSERT INTO metadata VALUES ('ontology_id', '"demo"');
-            INSERT INTO metadata VALUES ('ontology_version', '"1.0.0"');
-            INSERT INTO metadata VALUES ('index_sha256', '"a"');
-            INSERT INTO metadata VALUES ('ontology_sha256', '"b"');
-            INSERT INTO metadata VALUES ('fact_batch_sha256s', '[]');
-            INSERT INTO metadata VALUES ('input_fingerprint', '"c"');
-            INSERT INTO nodes VALUES ('node:one', 'source-a', 'fragment-a');
-            INSERT INTO nodes VALUES ('node:two', 'source-b', 'fragment-b');
-            INSERT INTO relations VALUES ('relation:one', 'node:one', 'node:two', 'source-a', 'fragment-a');
-            """)
+        connection.execute("PRAGMA foreign_keys = ON")
+        for statement in create_statements():
+            connection.execute(statement)
+        connection.execute("PRAGMA user_version = 1")
+        connection.executemany(
+            "INSERT INTO metadata VALUES (?, ?)",
+            [
+                ("schema_version", "1"),
+                ("ontology_id", '"demo"'),
+                ("ontology_version", '"1.0.0"'),
+                ("index_sha256", '"a"'),
+                ("ontology_sha256", '"b"'),
+                ("fact_batch_sha256s", "[]"),
+                ("input_fingerprint", '"c"'),
+            ],
+        )
+        connection.executemany(
+            "INSERT INTO source_status VALUES (?, ?, ?, 'indexed')",
+            [("source-a", "a.txt", "text/plain"), ("source-b", "b.txt", "text/plain")],
+        )
+        connection.executemany(
+            "INSERT INTO fragments VALUES (?, ?, ?, ?)",
+            [
+                ("fragment-a", "source-a", "document", "alpha"),
+                ("fragment-b", "source-b", "document", "beta"),
+            ],
+        )
+        connection.executemany(
+            "INSERT INTO nodes VALUES (?, ?, ?, ?, ?)",
+            [
+                ("node:one", "recipe", '{"name":"one"}', "source-a", "fragment-a"),
+                ("node:two", "component", '{"name":"two"}', "source-b", "fragment-b"),
+            ],
+        )
+        connection.execute(
+            "INSERT INTO relations VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "relation:one",
+                "contains",
+                "node:one",
+                "recipe",
+                "node:two",
+                "component",
+                "source-a",
+                "fragment-a",
+            ),
+        )
         connection.commit()
     finally:
         connection.close()

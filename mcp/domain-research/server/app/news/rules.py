@@ -54,7 +54,7 @@ def validate_news_relationships(
                 "NEWS_EVIDENCE_INVALID",
                 "Publication excerpt is absent from the saved source "
                 f"{publication['source_id'][:12]}: {missing[:80]!r}. "
-                "Quote text returned by read_web_fragments, not search snippets",
+                "Quote text returned by read_web_snapshot, not search snippets",
             )
     _validate_duplicate_events(decisions["events"])
     _validate_event_sources(decisions)
@@ -172,7 +172,7 @@ def _validate_event_evidence(
                 f"Event {event['event_id']} excerpt is absent from the saved source "
                 f"{missing['source_id'][:12]}: "
                 f"{missing.get('shown_quote', missing['quote'])[:80]!r}. "
-                "Quote text returned by read_web_fragments, not search snippets",
+                "Quote text returned by read_web_snapshot, not search snippets",
             )
 
 

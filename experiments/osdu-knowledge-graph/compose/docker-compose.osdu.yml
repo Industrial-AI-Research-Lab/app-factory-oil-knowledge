@@ -1,6 +1,6 @@
 services:
-  # Strict read-only MCP on the shared FalkorDB from the graph-db-poc compose.
-  # Pass docs/graph-db-poc/compose/docker-compose.yml first so `falkordb` exists
+  # Strict read-only MCP on the shared FalkorDB from the graph-database compose.
+  # Pass experiments/graph-database/compose/docker-compose.yml first so `falkordb` exists
   # and both MCP services share one Compose network.
   osdu-mcpserver-ro:
     image: falkordb/mcpserver:1.3.0

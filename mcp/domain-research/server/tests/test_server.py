@@ -11,10 +11,6 @@ async def test_service_exposes_domain_research_tools():
 
     assert mcp.name == "Domain Research MCP"
     assert {tool.name for tool in tools} == {
-        "search_web",
-        "extract_web_pages",
-        "read_web_fragments",
-        "finalize_news_result",
         "index_documents",
         "search_documents",
         "read_document_fragments",
@@ -38,7 +34,7 @@ async def test_news_finalizer_requires_snapshot_proof_and_upload_target():
     async with Client(mcp) as client:
         tools = await client.list_tools()
 
-    schema = next(tool for tool in tools if tool.name == "finalize_news_result")
+    schema = next(tool for tool in tools if tool.name == "finalize_news_research")
     assert set(schema.inputSchema["required"]) >= {
         "brief",
         "decisions",
@@ -55,7 +51,7 @@ async def test_news_finalizer_publishes_nested_input_schema():
     async with Client(mcp) as client:
         tools = await client.list_tools()
 
-    schema = next(tool for tool in tools if tool.name == "finalize_news_result")
+    schema = next(tool for tool in tools if tool.name == "finalize_news_research")
     definitions = schema.inputSchema.get("$defs", {})
 
     def resolve(value):
@@ -67,7 +63,7 @@ async def test_news_finalizer_publishes_nested_input_schema():
     decisions = resolve(properties["decisions"])
     critique = resolve(properties["critique"])
     assert brief["properties"]["query"]["maxLength"] == 400
-    assert set(decisions["properties"]) == {"publications", "events"}
+    assert set(decisions["properties"]) == {"publications", "events", "cards"}
     assert set(critique["properties"]) == {
         "correction_cycle",
         "notes",
@@ -197,7 +193,10 @@ async def test_collection_build_advertises_optional_entity_merge():
     schema = next(tool for tool in tools if tool.name == "build_collection")
     assert "entity_merge" in schema.inputSchema["properties"]
     assert "entity_merge" not in schema.inputSchema["required"]
-    assert "merge_identical" in schema.inputSchema["properties"]["entity_merge"]["description"]
+    assert (
+        "merge_identical"
+        in schema.inputSchema["properties"]["entity_merge"]["description"]
+    )
 
 
 @pytest.mark.asyncio
@@ -236,8 +235,8 @@ async def test_fact_tool_rejects_object_instead_of_fact_array():
             raise_on_error=False,
         )
 
-    assert result.is_error is True
-    assert "facts" in result.content[0].text
+    assert result.is_error is False
+    assert result.data["error"]["code"] == "FACT_SCHEMA_INVALID"
 
 
 @pytest.mark.asyncio

@@ -1,23 +1,16 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 from pathlib import Path
 from typing import Any
 
-from ..documents.search import _open_index
+from ..documents.store import open_index
 from ..errors import ToolFailure
 from ..fact_models import EntityFact, Fact, ObservationFact, RelationFact
+from ..facts.evidence import check_evidence
+from ..json_codec import canonical_json
 from . import SCHEMA_VERSION
-
-_SCHEMA = (
-    "CREATE TABLE metadata (key TEXT PRIMARY KEY, value_json TEXT NOT NULL)",
-    "CREATE TABLE source_status (source_id TEXT PRIMARY KEY, filename TEXT NOT NULL, content_type TEXT NOT NULL, status TEXT NOT NULL)",
-    "CREATE TABLE fragments (fragment_id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES source_status(source_id), locator TEXT NOT NULL, text TEXT NOT NULL)",
-    "CREATE TABLE nodes (node_id TEXT PRIMARY KEY, type_id TEXT NOT NULL, properties_json TEXT NOT NULL, source_id TEXT NOT NULL REFERENCES source_status(source_id), fragment_id TEXT NOT NULL REFERENCES fragments(fragment_id))",
-    "CREATE TABLE relations (relation_id TEXT PRIMARY KEY, type_id TEXT NOT NULL, source_node_id TEXT NOT NULL REFERENCES nodes(node_id), source_type_id TEXT NOT NULL, target_node_id TEXT NOT NULL REFERENCES nodes(node_id), target_type_id TEXT NOT NULL, source_id TEXT NOT NULL REFERENCES source_status(source_id), fragment_id TEXT NOT NULL REFERENCES fragments(fragment_id))",
-    "CREATE TABLE observations (observation_id TEXT PRIMARY KEY, type_id TEXT NOT NULL, subject_node_id TEXT NOT NULL REFERENCES nodes(node_id), subject_type_id TEXT NOT NULL, value_json TEXT NOT NULL, unit TEXT, conditions_json TEXT NOT NULL, source_id TEXT NOT NULL REFERENCES source_status(source_id), fragment_id TEXT NOT NULL REFERENCES fragments(fragment_id))",
-)
+from .schema import create_statements
 
 
 def build_database(
@@ -27,7 +20,7 @@ def build_database(
     metadata: dict[str, Any],
 ) -> dict[str, int]:
     sources, fragments = _source_data(index_path)
-    _validate_evidence(facts, fragments)
+    check_evidence(facts, {fid: (row[1], row[3]) for fid, row in fragments.items()})
     connection = sqlite3.connect(collection_path)
     try:
         connection.execute("PRAGMA foreign_keys = ON")
@@ -35,7 +28,7 @@ def build_database(
         _create_schema(connection)
         connection.executemany(
             "INSERT INTO metadata(key, value_json) VALUES (?, ?)",
-            [(key, _json(value)) for key, value in metadata.items()],
+            [(key, canonical_json(value)) for key, value in metadata.items()],
         )
         connection.executemany(
             "INSERT INTO source_status(source_id, filename, content_type, status) "
@@ -75,7 +68,7 @@ def _source_data(
 ) -> tuple[list[tuple[str, str, str]], dict[str, tuple[str, str, str, str]]]:
     connection: sqlite3.Connection | None = None
     try:
-        connection = _open_index(index_path)
+        connection = open_index(index_path)
         sources = [
             tuple(row)
             for row in connection.execute(
@@ -99,21 +92,8 @@ def _source_data(
             connection.close()
 
 
-def _validate_evidence(
-    facts: list[Fact], fragments: dict[str, tuple[str, str, str, str]]
-) -> None:
-    for fact in facts:
-        fragment = fragments.get(fact.evidence.fragment_id)
-        if fragment is None or fragment[1] != fact.evidence.source_id:
-            raise ToolFailure("FACT_SOURCE_INVALID", "Evidence source is invalid")
-        if fact.evidence.text not in fragment[3]:
-            raise ToolFailure(
-                "FACT_EVIDENCE_INVALID", "Evidence text is not in fragment"
-            )
-
-
 def _create_schema(connection: sqlite3.Connection) -> None:
-    for statement in _SCHEMA:
+    for statement in create_statements():
         connection.execute(statement)
     connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
@@ -127,7 +107,7 @@ def _insert_facts(connection: sqlite3.Connection, facts: list[Fact]) -> None:
                 (
                     fact.id,
                     fact.type_id,
-                    _json(fact.properties),
+                    canonical_json(fact.properties),
                     evidence.source_id,
                     evidence.fragment_id,
                 ),
@@ -154,20 +134,10 @@ def _insert_facts(connection: sqlite3.Connection, facts: list[Fact]) -> None:
                     fact.type_id,
                     fact.subject_entity_id,
                     fact.subject_type_id,
-                    _json(fact.value),
+                    canonical_json(fact.value),
                     fact.unit,
-                    _json(fact.conditions),
+                    canonical_json(fact.conditions),
                     evidence.source_id,
                     evidence.fragment_id,
                 ),
             )
-
-
-def _json(value: Any) -> str:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    )

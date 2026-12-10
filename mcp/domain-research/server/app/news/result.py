@@ -1,74 +1,21 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from collections import Counter, defaultdict
 
-import httpx
-
-from ..web_source_transport import MAX_BUNDLE_BYTES, upload_bundle
+from ..json_codec import canonical_json_bytes
+from ..web_source_transport import upload_bundle
 from . import FinalizeNewsResult
-from .bundle import download_verified_bundle, index_sources, load_bundle
+from .bundle import index_sources
 from .dates import publication_dates
 from .rules import validate_news_relationships
-from .validation import validate_news_inputs
 
 __all__ = [
     "assemble_news_result",
     "canonical_values",
-    "download_verified_bundle",
-    "finalize_news_result_impl",
     "index_sources",
-    "load_bundle",
     "upload_news_result",
 ]
-
-
-async def finalize_news_result_impl(
-    *,
-    brief: object,
-    decisions: object,
-    critique: object,
-    source_bundle_url: str,
-    expected_bundle_sha256: str,
-    bundle_receipt: str,
-    upload_url: str,
-    client: httpx.AsyncClient,
-    bundle_receipt_key: str | bytes,
-    max_bundle_bytes: int = MAX_BUNDLE_BYTES,
-    timeout_seconds: float = 120,
-    request_id: str = "-",
-) -> FinalizeNewsResult:
-    parsed = validate_news_inputs(brief, decisions, critique)
-    brief_value, decisions_value, critique_value = canonical_values(*parsed)
-    payload = await download_verified_bundle(
-        client,
-        source_bundle_url,
-        expected_bundle_sha256,
-        bundle_receipt,
-        bundle_receipt_key=bundle_receipt_key,
-        max_bundle_bytes=max_bundle_bytes,
-        timeout_seconds=timeout_seconds,
-        request_id=request_id,
-    )
-    sources, failures = index_sources(load_bundle(payload), brief_value["query"])
-    value = assemble_news_result(
-        brief_value,
-        decisions_value,
-        critique_value,
-        sources,
-        failures,
-        expected_bundle_sha256,
-        bundle_receipt,
-        bundle_receipt_key,
-    )
-    return await upload_news_result(
-        value,
-        upload_url,
-        client,
-        timeout_seconds=timeout_seconds,
-        request_id=request_id,
-    )
 
 
 def canonical_values(parsed_brief, parsed_decisions, parsed_critique):
@@ -131,22 +78,10 @@ def assemble_news_result(
 
 
 async def upload_news_result(
-    value: dict, upload_url: str, client, *, timeout_seconds: float, request_id: str
+    value: dict, upload_url: str, client, *, request_id: str
 ) -> FinalizeNewsResult:
-    payload = json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-    await upload_bundle(
-        client,
-        upload_url,
-        payload,
-        timeout_seconds=timeout_seconds,
-        request_id=request_id,
-    )
+    payload = canonical_json_bytes(value)
+    await upload_bundle(client, upload_url, payload, request_id=request_id)
     statistics = value["statistics"]
     return FinalizeNewsResult(
         schema_version=value["schema_version"],

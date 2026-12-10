@@ -1,27 +1,32 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
-import hmac
-import ipaddress
 import logging
-import re
 import tempfile
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 
-from .config import Settings, _origin_key
+from .config import Settings, origin_key, scheme_allowed
 from .errors import ToolFailure
+
+# Storage drops a transfer of a large artifact (a 40-book index is ~170 MiB)
+# mid-way now and then; a fresh connection usually recovers, so a signed PUT or
+# GET gets two more attempts on transport errors and 5xx answers before failing.
+TRANSFER_ATTEMPTS = 3
+TRANSFER_RETRY_DELAYS_SECONDS = (1.0, 5.0)
+# A bytes body is one socket write under one write timeout; sent in chunks, the
+# timeout fires only when the link stalls.
+UPLOAD_CHUNK_BYTES = 256 * 1024
 
 logger = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
-
-_SHA256_PATTERN = re.compile(r"[0-9a-fA-F]{64}")
 
 
 @dataclass(frozen=True)
@@ -37,11 +42,11 @@ def temporary_call_directory() -> Iterator[Path]:
         yield Path(directory)
 
 
-def _safe_location(url: httpx.URL) -> str:
+def safe_location(url: httpx.URL) -> str:
     return f"{url.host or '<invalid-host>'}{url.path or '/'}"
 
 
-def _validate_url(url: str) -> httpx.URL:
+def validate_signed_url(url: str, settings: Settings | None = None) -> httpx.URL:
     if not isinstance(url, str) or not url.strip():
         raise ToolFailure("URL_INVALID", "Signed object URL is invalid")
     if any(character.isspace() or ord(character) < 32 for character in url):
@@ -53,20 +58,19 @@ def _validate_url(url: str) -> httpx.URL:
         raise ToolFailure("URL_INVALID", "Signed object URL is invalid") from None
     if not split_url.hostname or split_url.username or split_url.password:
         raise ToolFailure("URL_INVALID", "Signed object URL is invalid")
-    settings = Settings.from_env()
-    scheme_is_allowed = parsed.scheme == "https" or (
-        parsed.scheme == "http"
-        and (
-            settings.allow_insecure_object_storage
-            or (_is_loopback(parsed.host) and settings.allow_insecure_loopback)
-        )
-    )
-    if not scheme_is_allowed:
+    if settings is None:
+        settings = Settings.from_env()
+    if not scheme_allowed(
+        parsed.scheme,
+        parsed.host,
+        allow_insecure_loopback=settings.allow_insecure_loopback,
+        allow_insecure_object_storage=settings.allow_insecure_object_storage,
+    ):
         raise ToolFailure(
             "URL_SCHEME_INVALID",
             "Signed object URL must use HTTPS outside local tests",
         )
-    origin = _origin_key(parsed.scheme, parsed.host, parsed.port)
+    origin = origin_key(parsed.scheme, parsed.host, parsed.port)
     if origin not in settings.object_storage_allowed_origins:
         raise ToolFailure(
             "URL_HOST_INVALID",
@@ -75,26 +79,39 @@ def _validate_url(url: str) -> httpx.URL:
     return parsed
 
 
-def _is_loopback(hostname: str) -> bool:
-    if hostname.casefold() == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(hostname).is_loopback
-    except ValueError:
-        return False
-
-
-def _http_client() -> httpx.AsyncClient:
+def http_client(settings: Settings | None = None) -> httpx.AsyncClient:
+    if settings is None:
+        settings = Settings.from_env()
     return httpx.AsyncClient(
-        timeout=Settings.from_env().request_timeout_seconds,
+        timeout=settings.request_timeout_seconds,
         follow_redirects=False,
     )
 
 
-def _failure_detail(exc: httpx.HTTPError) -> str:
+def client_context(client: httpx.AsyncClient | None):
+    return http_client() if client is None else nullcontext(client)
+
+
+def identity_encoded(response: httpx.Response) -> bool:
+    encoding = response.headers.get("Content-Encoding", "")
+    return encoding.strip().casefold() in {"", "identity"}
+
+
+def is_retryable(exc: httpx.HTTPError) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code >= 500
+    return isinstance(exc, httpx.TransportError)
+
+
+def failure_detail(exc: httpx.HTTPError) -> str:
     if isinstance(exc, httpx.HTTPStatusError):
         return f"HTTP {exc.response.status_code}"
     return type(exc).__name__
+
+
+async def _chunks(payload: bytes) -> AsyncIterator[bytes]:
+    for start in range(0, len(payload), UPLOAD_CHUNK_BYTES):
+        yield payload[start : start + UPLOAD_CHUNK_BYTES]
 
 
 def _valid_content_type(value: object) -> bool:
@@ -107,93 +124,12 @@ def _valid_content_type(value: object) -> bool:
     return value == value.strip() and all(32 <= byte < 127 for byte in encoded)
 
 
-async def download_bytes(
-    url: str,
-    *,
-    max_bytes: int,
-    expected_sha256: str | None = None,
-) -> bytes:
-    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
-        raise ToolFailure("INPUT_INVALID", "max_bytes must be a positive integer")
-    if expected_sha256 is not None and (
-        not isinstance(expected_sha256, str)
-        or _SHA256_PATTERN.fullmatch(expected_sha256) is None
-    ):
-        raise ToolFailure("INPUT_INVALID", "expected_sha256 must be 64 hex characters")
-    validated_url = _validate_url(url)
-    location = _safe_location(validated_url)
-    payload = bytearray()
-
-    try:
-        async with (
-            _http_client() as client,
-            client.stream("GET", validated_url) as response,
-        ):
-            response.raise_for_status()
-            content_encoding = response.headers.get("Content-Encoding", "")
-            if content_encoding.strip().casefold() not in {"", "identity"}:
-                logger.warning(
-                    "[SIGNED_IO] operation=download location=%s "
-                    "code=SOURCE_ENCODING_UNSUPPORTED",
-                    location,
-                )
-                raise ToolFailure(
-                    "SOURCE_ENCODING_UNSUPPORTED",
-                    f"Source encoding is not supported at {location}",
-                )
-            async for chunk in response.aiter_bytes():
-                if len(payload) + len(chunk) > max_bytes:
-                    logger.warning(
-                        "[SIGNED_IO] operation=download location=%s code=SOURCE_TOO_LARGE",
-                        location,
-                    )
-                    raise ToolFailure(
-                        "SOURCE_TOO_LARGE",
-                        f"Source at {location} exceeds the download limit",
-                    )
-                payload.extend(chunk)
-    except ToolFailure:
-        raise
-    except httpx.HTTPError as exc:
-        detail = _failure_detail(exc)
-        logger.warning(
-            "[SIGNED_IO] operation=download location=%s code=SOURCE_DOWNLOAD_FAILED cause=%s",
-            location,
-            detail,
-        )
-        raise ToolFailure(
-            "SOURCE_DOWNLOAD_FAILED",
-            f"Could not download source at {location} ({detail})",
-        ) from None
-
-    actual_sha256 = hashlib.sha256(payload).hexdigest()
-    if expected_sha256 is not None and not hmac.compare_digest(
-        actual_sha256,
-        expected_sha256.lower(),
-    ):
-        logger.warning(
-            "[SIGNED_IO] operation=download location=%s code=SOURCE_CHECKSUM_MISMATCH",
-            location,
-        )
-        raise ToolFailure(
-            "SOURCE_CHECKSUM_MISMATCH",
-            f"Source checksum does not match at {location}",
-        )
-
-    logger.info(
-        "[SIGNED_IO] operation=download location=%s bytes=%d sha256=%s",
-        location,
-        len(payload),
-        actual_sha256,
-    )
-    return bytes(payload)
-
-
 async def upload_bytes(
     url: str,
     payload: bytes,
     *,
     content_type: str,
+    client: httpx.AsyncClient | None = None,
 ) -> UploadResult:
     if not isinstance(payload, bytes):
         raise ToolFailure("INPUT_INVALID", "payload must be bytes")
@@ -202,31 +138,47 @@ async def upload_bytes(
             "INPUT_INVALID",
             "content_type must be printable ASCII without surrounding whitespace",
         )
-    validated_url = _validate_url(url)
-    location = _safe_location(validated_url)
+    validated_url = validate_signed_url(url)
+    location = safe_location(validated_url)
 
-    try:
-        async with (
-            _http_client() as client,
-            client.stream(
-                "PUT",
-                validated_url,
-                content=payload,
-                headers={"Content-Type": content_type},
-            ) as response,
-        ):
-            response.raise_for_status()
-    except httpx.HTTPError as exc:
-        detail = _failure_detail(exc)
-        logger.warning(
-            "[SIGNED_IO] operation=upload location=%s code=UPLOAD_FAILED cause=%s",
-            location,
-            detail,
-        )
-        raise ToolFailure(
-            "UPLOAD_FAILED",
-            f"Could not upload result to {location} ({detail})",
-        ) from None
+    for attempt in range(1, TRANSFER_ATTEMPTS + 1):
+        try:
+            async with (
+                client_context(client) as http,
+                http.stream(
+                    "PUT",
+                    validated_url,
+                    content=_chunks(payload),
+                    headers={
+                        "Content-Type": content_type,
+                        "Content-Length": str(len(payload)),
+                    },
+                ) as response,
+            ):
+                response.raise_for_status()
+            break
+        except httpx.HTTPError as exc:
+            detail = failure_detail(exc)
+            if attempt < TRANSFER_ATTEMPTS and is_retryable(exc):
+                logger.warning(
+                    "[SIGNED_IO] operation=upload location=%s attempt=%d/%d cause=%s — retrying",
+                    location,
+                    attempt,
+                    TRANSFER_ATTEMPTS,
+                    detail,
+                )
+                await asyncio.sleep(TRANSFER_RETRY_DELAYS_SECONDS[attempt - 1])
+                continue
+            logger.warning(
+                "[SIGNED_IO] operation=upload location=%s code=UPLOAD_FAILED attempts=%d cause=%s",
+                location,
+                attempt,
+                detail,
+            )
+            raise ToolFailure(
+                "UPLOAD_FAILED",
+                f"Could not upload result to {location} ({detail})",
+            ) from None
 
     sha256 = hashlib.sha256(payload).hexdigest()
     logger.info(

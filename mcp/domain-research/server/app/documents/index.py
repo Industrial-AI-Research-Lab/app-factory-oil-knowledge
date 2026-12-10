@@ -9,34 +9,19 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from ..artifact_cache import download_bytes
 from ..config import Settings
 from ..errors import ToolFailure
-from ..http_io import download_bytes, temporary_call_directory, upload_bytes
+from ..http_io import temporary_call_directory, upload_bytes
+from ..json_codec import canonical_json
 from . import DocumentSpec, FragmentRecord, IndexDocumentsResult
+from .store import SCHEMA_STATEMENTS, SCHEMA_VERSION
 from .formats import parse_document, supported_content_type
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
 MAX_DOCUMENTS = 100
 INDEX_CONTENT_TYPE = "application/vnd.sqlite3"
-_SCHEMA_STATEMENTS = (
-    "CREATE TABLE index_metadata (schema_version INTEGER NOT NULL)",
-    (
-        "CREATE TABLE sources (source_id TEXT PRIMARY KEY, filename TEXT NOT NULL, "
-        "content_type TEXT NOT NULL, metadata_json TEXT NOT NULL)"
-    ),
-    (
-        "CREATE TABLE fragments (fragment_id TEXT PRIMARY KEY, "
-        "source_id TEXT NOT NULL REFERENCES sources(source_id), "
-        "locator TEXT NOT NULL, text TEXT NOT NULL, text_sha256 TEXT NOT NULL, "
-        "metadata_json TEXT NOT NULL, UNIQUE(source_id, locator))"
-    ),
-    (
-        "CREATE VIRTUAL TABLE fragment_search USING fts5("
-        "fragment_id UNINDEXED, text, tokenize='unicode61')"
-    ),
-)
 
 
 async def index_documents_impl(
@@ -149,7 +134,7 @@ def _build_index(
     try:
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("BEGIN IMMEDIATE")
-        for statement in _SCHEMA_STATEMENTS:
+        for statement in SCHEMA_STATEMENTS:
             connection.execute(statement)
         connection.execute(
             "INSERT INTO index_metadata(schema_version) VALUES (?)",
@@ -163,7 +148,7 @@ def _build_index(
                     spec.source_id,
                     spec.filename,
                     spec.content_type,
-                    _canonical_json(spec.metadata),
+                    canonical_json(spec.metadata),
                 ),
             )
             for fragment in fragments:
@@ -187,7 +172,7 @@ def _build_index(
                         locator,
                         fragment.text,
                         text_sha256,
-                        _canonical_json(fragment.metadata),
+                        canonical_json(fragment.metadata),
                     ),
                 )
                 connection.execute(
@@ -206,13 +191,3 @@ def _build_index(
         ) from None
     finally:
         connection.close()
-
-
-def _canonical_json(value: dict[str, Any]) -> str:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    )

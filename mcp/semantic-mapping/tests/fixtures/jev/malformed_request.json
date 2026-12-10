@@ -1,0 +1,26 @@
+{
+  "captured_at": "2026-10-07",
+  "case": "malformed_request",
+  "request": {
+    "state": "Project work: Weld pipe (unit: m).",
+    "model": "jev-latest"
+  },
+  "status": 422,
+  "content_type": "application/json",
+  "response": {
+    "detail": [
+      {
+        "type": "missing",
+        "loc": [
+          "body",
+          "questions"
+        ],
+        "msg": "Field required",
+        "input": {
+          "state": "Project work: Weld pipe (unit: m).",
+          "model": "jev-latest"
+        }
+      }
+    ]
+  }
+}

@@ -1,4 +1,4 @@
-# Выбор MCP / библиотеки — пункт 3.1.4 ТЗ
+# AppFactory-341. Выбор MCP / библиотеки — пункт 3.1.4 ТЗ
 
 **Задача:** MVP адаптеров SEG-Y, WITSML и SCADA.  
 **Критерий приёмки:** выбор MCP/библиотеки обоснован; зафиксированы версия, лицензия и минимальный поддерживаемый объём каждого формата.  
@@ -35,7 +35,7 @@
   - [6.1. SEG-Y](#61-seg-y)
   - [6.2. WITSML](#62-witsml)
   - [6.3. SCADA HTTP](#63-scada-http)
-- [7. Сборка тонкого адаптера (план, не код)](#7-сборка-тонкого-адаптера-план-не-код)
+- [7. Как адаптер запущен](#7-как-адаптер-запущен)
 - [8. Сознательно не выбрано](#8-сознательно-не-выбрано)
 - [9. ASSUMPTION](#9-assumption)
 - [10. Источники](#10-источники)
@@ -46,12 +46,12 @@
 
 **Готовый MCP-продукт не берём.** Среди публичных серверов, проверенных в этот день, ни один не читает одновременно (и даже по отдельности в срезе ТЗ) три источника: заголовки **бинарного SEG-Y**, один объект **WITSML из локального XML**, снимок через **тестовый SCADA HTTP API**.
 
-**Берём библиотеки + один тонкий MCP-адаптер** по эталону AppFactory `docs/mcp-server-templates/zip/streamable-http`: три read-only tool.
+**Берём библиотеки + один тонкий MCP-адаптер** по эталону AppFactory `mcp/templates/zip/streamable-http`: три read-only tool.
 
 | Слой | Пакет | Версия | Лицензия | Источник |
 |---|---|---|---|---|
-| MCP-обёртка | `mcp[cli]` (класс `FastMCP` из `mcp.server.fastmcp`) | **1.16.0** | **MIT** | эталон: `docs/mcp-server-templates/README.md:37`, `zip/streamable-http/requirements.txt`; PyPI `mcp` 1.16.0 `license: MIT` |
-| Python образа | CPython | **3.11** | PSF | `zip/streamable-http/Dockerfile:1` — `FROM python:3.11-slim` |
+| MCP-обёртка | `mcp[cli]` (класс `FastMCP` из `mcp.server.fastmcp`) | **1.16.0** | **MIT** | эталон: `mcp/templates/README.md:37`, `mcp/format-adapters/server/requirements.txt`; PyPI `mcp` 1.16.0 `license: MIT` |
+| Python образа | CPython | **3.11** | PSF | `mcp/format-adapters/server/Dockerfile:1` — `FROM python:3.11-slim` |
 | SEG-Y | `segyio` | **1.9.14** | **LGPL-3.0-or-later** | PyPI JSON `license_expression`; wheel `segyio-1.9.14-cp311-cp311-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl` |
 | WITSML | `xml.etree.ElementTree` | stdlib 3.11 | PSF | стандартная библиотека CPython 3.11 |
 | SCADA HTTP | `httpx` | платформа `>=0.27.0`, пин образа **0.28.1** | **BSD-3-Clause** | `AppFactory/src/requirements.txt:55`; PyPI `httpx` 0.28.1 `license: BSD-3-Clause` |
@@ -99,7 +99,7 @@ Builtin-каталог: **26** записей `- _id:` в `src/config/tools.yaml
 
 Grep `AppFactory/src` по `SEG-Y`, `SEGY`, `WITSML`, `SCADA`, `segyio` → **0 совпадений**. Адаптеров этих форматов в ядре нет.
 
-Эталон ZIP HTTP: `docs/mcp-server-templates/README.md:28-35`.
+Эталон ZIP HTTP: `mcp/templates/README.md:28-35`.
 
 ---
 
@@ -107,7 +107,7 @@ Grep `AppFactory/src` по `SEG-Y`, `SEGY`, `WITSML`, `SCADA`, `segyio` → **0 
 
 ### 3.1. Stdio в AppFactory есть; для HTTP-образа предпочтителен ZIP
 
-Матрица (`docs/mcp-server-templates/README.md:27-35`):
+Матрица (`mcp/templates/README.md:27-35`):
 
 - Remote Discover — публичный/allowlisted URL
 - ZIP `streamable-http` и ZIP `stdio` — оба штатные
@@ -115,9 +115,9 @@ Grep `AppFactory/src` по `SEG-Y`, `SEGY`, `WITSML`, `SCADA`, `segyio` → **0 
 
 `localhost` блокируется Discover (`is_blocked_mcp_hostname`, `src/tools/mcp_endpoint_policy.py:125-145`). README шаблонов (`:40-42`) говорит то же про `localhost` / `127.0.0.1` / private IP.
 
-**Неверно** утверждать «stdio MCP в AppFactory запустить нельзя». Есть `docs/mcp-server-templates/zip/stdio/README.md`.
+**Неверно** утверждать «stdio MCP в AppFactory запустить нельзя». Есть `mcp/templates/zip/stdio/README.md`.
 
-**Верно:** готовый продукт без Dockerfile всё равно нужно упаковать. Упаковка + дописывание форматов — уже не «взять готовый MCP». Для **нашего** адаптера берём `zip/streamable-http`, потому что это документированный предпочтительный путь для HTTP-образа (`README.md:31`, `:46-48`), а не потому что stdio запрещён.
+**Верно:** готовый продукт без Dockerfile всё равно нужно упаковать. Упаковка + дописывание форматов — уже не «взять готовый MCP». Код адаптера лежит в `mcp/format-adapters/server` по эталону HTTP-образа (`README.md:31`, `:46-48`), а не потому что stdio запрещён. На стенде архив не импортируется: образ запущен отдельно и подключён как удалённая карточка через LiteLLM.
 
 ### 3.2. Контейнер MCP не видит диск агента
 
@@ -137,7 +137,7 @@ Stdio-образ: `docker run --rm -i [--name --label] [-e] image` — **тож�
 
 `src/tools/mcp_dockerfile_preflight.py:78-84` блокирует: `docker.sock`, `--privileged`, `--cap-add`, `SYS_ADMIN`, `nsenter`, `chroot`. Паттерна «`RUN docker`» в этом файле **нет**.
 
-`pip install` + `COPY fixtures/` этим правилам не противоречит.
+`pip install` в образе этим правилам не противоречит. `COPY fixtures/` в Dockerfile адаптера нет: учебные файлы собирает сервис `synthetic-data` и отдаёт их по HTTP.
 
 ---
 
@@ -403,20 +403,19 @@ Tool обязан сделать HTTP GET. Тело mock может быть JSO
 
 ---
 
-## 7. Сборка тонкого адаптера (план, не код)
+## 7. Как адаптер запущен
 
-Один ZIP, три tool, один lifecycle.
+Код собран в `mcp/format-adapters/server` по эталону `mcp/templates/zip/streamable-http`: три tool, FastMCP `mcp[cli]==1.16.0`, `python:3.11-slim`. Учебные файлы — `mcp/synthetic-data/ipr4-formats`. На стенде Import from ZIP не используется. Образ слушает `http://10.0.15.21:18083/mcp`. Lab и внешний стенд видят публичный адрес LiteLLM `https://admin.example.com/ipr4_format_adapters/mcp` и регистрируют его через Add & Configure.
 
 ```
-GenericAgent.allowed_mcp_tools:
-  <server>.read_segy_headers
-  <server>.read_witsml_well
-  <server>.read_scada_snapshot
-        → streamable-http :8080/mcp
-FastMCP (mcp[cli]==1.16.0, python:3.11-slim)
-  SEGY_BASE_URL (-e)    → GET file → segyio.open(..., "r")
-  WITSML_BASE_URL (-e)  → GET file → ElementTree
-  SCADA_BASE_URL (-e)   → httpx.get
+GenericAgent.allowed_mcp_tools
+        → LiteLLM https://admin.example.com/ipr4_format_adapters/mcp
+        → http://10.0.15.21:18083/mcp
+FastMCP
+  SEGY_BASE_URL    → GET file → segyio.open(..., "r")
+  WITSML_BASE_URL  → GET file → ElementTree
+  SCADA_BASE_URL   → httpx.get
+synthetic-data     → файлы создаются при сборке образа данных, не копируются в образ MCP
 ```
 
 Публичный id `server.tool`: `src/tools/agent_allowed_tools.py:88-90`.
@@ -453,7 +452,7 @@ FastMCP (mcp[cli]==1.16.0, python:3.11-slim)
 
 ## 10. Источники
 
-**AppFactory:** `docs/mcp-server-templates/README.md`; `zip/streamable-http/` (Dockerfile, requirements.txt, `server.py`); `zip/stdio/README.md`; `src/sandbox/external_mcp_manager.py`; `src/tools/external_mcp.py`; `src/tools/mcp_endpoint_policy.py`; `src/tools/mcp_dockerfile_preflight.py`; `src/agents/tool_dispatcher.py`; `src/tools/mcp_executor.py`; `src/tools/agent_allowed_tools.py`; `src/config/tools.yaml`; `src/requirements.txt`.
+**AppFactory:** `mcp/templates/README.md`; `zip/streamable-http/` (Dockerfile, requirements.txt, `server.py`); `zip/stdio/README.md`; `src/sandbox/external_mcp_manager.py`; `src/tools/external_mcp.py`; `src/tools/mcp_endpoint_policy.py`; `src/tools/mcp_dockerfile_preflight.py`; `src/agents/tool_dispatcher.py`; `src/tools/mcp_executor.py`; `src/tools/agent_allowed_tools.py`; `src/config/tools.yaml`; `src/requirements.txt`.
 
 **MCP:**  
 https://pypi.org/pypi/petroleum-mcp/0.8.1/json · https://github.com/ameyxd/petromcp · https://raw.githubusercontent.com/ameyxd/petromcp/main/SPEC_petromcp.md · https://pypi.org/pypi/petro-mcp/json · https://raw.githubusercontent.com/tallihealth/petro-mcp/main/README.md · https://raw.githubusercontent.com/raghujayan/openvds-mcp-server/main/README.md · https://pypi.org/pypi/opcua-mcp-server/json · https://github.com/IndustriAgents/OPCUA-MCP · https://raw.githubusercontent.com/AddisonTech/Hermes/main/README.md · https://github.com/AndreasHeine/i3x2ua · https://raw.githubusercontent.com/kukapay/opcua-mcp/main/README.md · https://drillerdb.com/connectors/mcp · https://github.com/ttracx/oil-and-gas-claude-skills · https://pypi.org/pypi/mcp/1.16.0/json

@@ -8,7 +8,6 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
-    ValidationError,
     field_validator,
     model_validator,
 )
@@ -199,37 +198,6 @@ class NewsCritique(NewsModel):
     date_assessments: list[DateAssessment] = Field(default_factory=list, max_length=20)
     correction_cycle: Annotated[int, Field(strict=True, ge=0, le=1)]
     notes: list[CritiqueNote] = Field(max_length=100)
-
-
-def validate_news_inputs(
-    brief: object,
-    decisions: object,
-    critique: object,
-) -> tuple[NewsBrief, NewsDecisions, NewsCritique]:
-    return parse_news_inputs(
-        brief, decisions, critique, NewsBrief, NewsDecisions, NewsCritique
-    )
-
-
-def parse_news_inputs(
-    brief: object,
-    decisions: object,
-    critique: object,
-    brief_model: type[NewsBrief],
-    decisions_model: type[NewsDecisions],
-    critique_model: type[NewsCritique],
-) -> tuple[NewsBrief, NewsDecisions, NewsCritique]:
-    try:
-        parsed_brief = brief_model.model_validate(brief)
-        parsed_decisions = decisions_model.model_validate(decisions)
-        parsed_critique = critique_model.model_validate(critique)
-    except ValidationError:
-        raise ToolFailure(
-            "NEWS_SCHEMA_INVALID",
-            "News finalization input does not match schema version 1",
-        ) from None
-    require_unique_ids(parsed_decisions, parsed_critique)
-    return parsed_brief, parsed_decisions, parsed_critique
 
 
 def require_unique_ids(decisions: NewsDecisions, critique: NewsCritique) -> None:

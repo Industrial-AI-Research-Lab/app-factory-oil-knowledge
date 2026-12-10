@@ -6,7 +6,6 @@ import httpx
 import pytest
 from app.errors import ToolFailure
 from app.models import WebSearchRequest
-from app.web_search import search_web_impl
 
 
 class DelayedStream(httpx.AsyncByteStream):
@@ -19,7 +18,7 @@ class DelayedStream(httpx.AsyncByteStream):
 
 
 @pytest.mark.asyncio
-async def test_search_web_enforces_total_provider_deadline(
+async def test_search_enforces_total_provider_deadline(
     tavily_transport,
     monkeypatch,
 ):
@@ -28,16 +27,13 @@ async def test_search_web_enforces_total_provider_deadline(
     monkeypatch.setenv("REQUEST_TIMEOUT_SECONDS", "0.001")
 
     with pytest.raises(ToolFailure) as caught:
-        await search_web_impl(
-            WebSearchRequest(query="polymer flooding"),
-            tavily_transport.client,
-        )
+        await tavily_transport.search(WebSearchRequest(query="polymer flooding"))
 
     assert caught.value.code == "PROVIDER_TIMEOUT"
 
 
 @pytest.mark.asyncio
-async def test_search_web_rejects_provider_response_above_byte_limit(
+async def test_search_rejects_provider_response_above_byte_limit(
     tavily_transport,
     monkeypatch,
 ):
@@ -46,16 +42,13 @@ async def test_search_web_rejects_provider_response_above_byte_limit(
     monkeypatch.setenv("MAX_SEARCH_RESPONSE_BYTES", str(len(payload) - 1))
 
     with pytest.raises(ToolFailure) as caught:
-        await search_web_impl(
-            WebSearchRequest(query="polymer flooding"),
-            tavily_transport.client,
-        )
+        await tavily_transport.search(WebSearchRequest(query="polymer flooding"))
 
     assert caught.value.code == "PROVIDER_RESPONSE_TOO_LARGE"
 
 
 @pytest.mark.asyncio
-async def test_search_web_accepts_provider_response_at_byte_limit(
+async def test_search_accepts_provider_response_at_byte_limit(
     tavily_transport,
     monkeypatch,
 ):
@@ -63,32 +56,26 @@ async def test_search_web_accepts_provider_response_at_byte_limit(
     tavily_transport.raw_content = payload
     monkeypatch.setenv("MAX_SEARCH_RESPONSE_BYTES", str(len(payload)))
 
-    result = await search_web_impl(
-        WebSearchRequest(query="polymer flooding"),
-        tavily_transport.client,
-    )
+    result = await tavily_transport.search(WebSearchRequest(query="polymer flooding"))
 
     assert result.results[0].title == "Digital optimization of polymer flooding"
 
 
 @pytest.mark.asyncio
-async def test_search_web_rejects_encoded_provider_response(tavily_transport):
+async def test_search_rejects_encoded_provider_response(tavily_transport):
     tavily_transport.response_headers["Content-Encoding"] = "gzip"
     tavily_transport.raw_content = gzip.compress(
         json.dumps(tavily_transport.response).encode()
     )
 
     with pytest.raises(ToolFailure) as caught:
-        await search_web_impl(
-            WebSearchRequest(query="polymer flooding"),
-            tavily_transport.client,
-        )
+        await tavily_transport.search(WebSearchRequest(query="polymer flooding"))
 
     assert caught.value.code == "PROVIDER_RESPONSE_INVALID"
 
 
 @pytest.mark.asyncio
-async def test_search_web_rejects_provider_result_list_above_global_limit(
+async def test_search_rejects_provider_result_list_above_global_limit(
     tavily_transport,
 ):
     first_result = tavily_transport.response["results"][0]
@@ -97,26 +84,24 @@ async def test_search_web_rejects_provider_result_list_above_global_limit(
     ]
 
     with pytest.raises(ToolFailure) as caught:
-        await search_web_impl(
-            WebSearchRequest(query="polymer flooding", max_results=20),
-            tavily_transport.client,
+        await tavily_transport.search(
+            WebSearchRequest(query="polymer flooding", max_results=20)
         )
 
     assert caught.value.code == "PROVIDER_RESPONSE_INVALID"
 
 
 @pytest.mark.asyncio
-async def test_search_web_generates_local_request_id_when_not_provided(
+async def test_search_keeps_its_own_request_id_when_provider_sends_none(
     tavily_transport,
 ):
     del tavily_transport.response["request_id"]
 
-    result = await search_web_impl(
-        WebSearchRequest(query="polymer flooding"),
-        tavily_transport.client,
+    result = await tavily_transport.search(
+        WebSearchRequest(query="polymer flooding"), request_id="call-own"
     )
 
-    assert len(result.request_id) == 32
+    assert result.request_id == "call-own"
     assert result.provider_request_id is None
 
 
@@ -135,16 +120,14 @@ async def test_search_web_generates_local_request_id_when_not_provided(
         "x" * 201,
     ],
 )
-async def test_search_web_replaces_unsafe_provider_request_id(
+async def test_search_replaces_unsafe_provider_request_id(
     tavily_transport,
     provider_request_id,
 ):
     tavily_transport.response["request_id"] = provider_request_id
 
-    result = await search_web_impl(
-        WebSearchRequest(query="polymer flooding"),
-        tavily_transport.client,
-        request_id="call-safe",
+    result = await tavily_transport.search(
+        WebSearchRequest(query="polymer flooding"), request_id="call-safe"
     )
 
     assert result.request_id == "call-safe"

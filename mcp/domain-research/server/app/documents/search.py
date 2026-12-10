@@ -2,14 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import sqlite3
 from pathlib import Path
 from typing import Any
 
+from ..artifact_cache import local_artifact
 from ..config import Settings
 from ..errors import ToolFailure
-from ..http_io import download_bytes, temporary_call_directory
 from . import (
     DocumentFragment,
     ReadDocumentFragmentsResult,
@@ -17,12 +16,12 @@ from . import (
     SearchHit,
 )
 from .excerpts import document_excerpt
+from . import inputs
 from .formats import parse_json_object
-from .index import SCHEMA_VERSION
+from .inputs import MAX_FRAGMENT_CHARS
+from .store import open_index
 
 logger = logging.getLogger(__name__)
-
-MAX_FRAGMENT_CHARS = 8_000
 
 
 async def search_documents_impl(
@@ -32,21 +31,17 @@ async def search_documents_impl(
     limit: int = 20,
     expected_index_sha256: str | None = None,
 ) -> SearchDocumentsResult:
-    fts_query, tokens = _search_query(query)
-    selected_sources = _source_ids(source_ids)
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
-        raise ToolFailure("INPUT_INVALID", "limit must be between 1 and 20")
-    index_bytes = await download_bytes(
+    fts_query, tokens = inputs.search_query(query)
+    selected_sources = inputs.source_ids(source_ids)
+    limit = inputs.result_limit(limit)
+    async with local_artifact(
         index_url,
         max_bytes=Settings.from_env().max_download_bytes,
         expected_sha256=expected_index_sha256,
-    )
-    with temporary_call_directory() as directory:
-        path = directory / "documents.sqlite3"
-        await asyncio.to_thread(path.write_bytes, index_bytes)
+    ) as index:
         results = await asyncio.to_thread(
             _search_index,
-            path,
+            index.path,
             fts_query,
             tokens,
             selected_sources,
@@ -67,27 +62,16 @@ async def read_document_fragments_impl(
     max_chars_per_fragment: int = MAX_FRAGMENT_CHARS,
     expected_index_sha256: str | None = None,
 ) -> ReadDocumentFragmentsResult:
-    requested_ids = _fragment_ids(fragment_ids)
-    if (
-        isinstance(max_chars_per_fragment, bool)
-        or not isinstance(max_chars_per_fragment, int)
-        or not 1 <= max_chars_per_fragment <= MAX_FRAGMENT_CHARS
-    ):
-        raise ToolFailure(
-            "INPUT_INVALID",
-            f"max_chars_per_fragment must be between 1 and {MAX_FRAGMENT_CHARS}",
-        )
-    index_bytes = await download_bytes(
+    requested_ids = inputs.fragment_ids(fragment_ids)
+    max_chars_per_fragment = inputs.fragment_chars(max_chars_per_fragment)
+    async with local_artifact(
         index_url,
         max_bytes=Settings.from_env().max_download_bytes,
         expected_sha256=expected_index_sha256,
-    )
-    with temporary_call_directory() as directory:
-        path = directory / "documents.sqlite3"
-        await asyncio.to_thread(path.write_bytes, index_bytes)
+    ) as index:
         fragments = await asyncio.to_thread(
             _read_fragments,
-            path,
+            index.path,
             requested_ids,
             max_chars_per_fragment,
         )
@@ -99,85 +83,6 @@ async def read_document_fragments_impl(
     return ReadDocumentFragmentsResult(fragments=fragments)
 
 
-def _search_query(query: object) -> tuple[str, list[str]]:
-    if (
-        not isinstance(query, str)
-        or not query.strip()
-        or "\x00" in query
-        or len(query) > 2_000
-    ):
-        raise ToolFailure("INPUT_INVALID", "query must contain searchable text")
-    tokens = re.findall(r"[^\W_]+", query, re.UNICODE)
-    if not tokens:
-        raise ToolFailure("INPUT_INVALID", "query must contain searchable text")
-    # Agents describe what they look for in many words; requiring every word
-    # returns nothing, so any word matches and bm25 ranks fuller matches first.
-    return " OR ".join(f'"{token}"' for token in tokens), tokens
-
-
-def _source_ids(source_ids: object) -> list[str] | None:
-    if source_ids is None:
-        return None
-    if not isinstance(source_ids, list):
-        raise ToolFailure("INPUT_INVALID", "source_ids must be a list or null")
-    if len(source_ids) > 100:
-        raise ToolFailure(
-            "INPUT_INVALID",
-            "source_ids must contain at most 100 entries",
-        )
-    if any(
-        not isinstance(item, str)
-        or not item.strip()
-        or item != item.strip()
-        or "\x00" in item
-        for item in source_ids
-    ):
-        raise ToolFailure("INPUT_INVALID", "source_ids must contain non-empty strings")
-    return list(dict.fromkeys(source_ids))
-
-
-def _fragment_ids(fragment_ids: object) -> list[str]:
-    if not isinstance(fragment_ids, list) or not fragment_ids:
-        raise ToolFailure("INPUT_INVALID", "fragment_ids must be a non-empty list")
-    if len(fragment_ids) > 100:
-        raise ToolFailure(
-            "INPUT_INVALID",
-            "fragment_ids must contain at most 100 entries",
-        )
-    if any(
-        not isinstance(item, str) or re.fullmatch(r"[0-9a-f]{64}", item) is None
-        for item in fragment_ids
-    ):
-        raise ToolFailure(
-            "INPUT_INVALID", "fragment_ids must contain non-empty strings"
-        )
-    return fragment_ids
-
-
-def _open_index(path: Path) -> sqlite3.Connection:
-    connection = sqlite3.connect(
-        f"file:{path.as_posix()}?mode=ro&immutable=1",
-        uri=True,
-    )
-    try:
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA query_only = ON")
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
-        metadata = connection.execute(
-            "SELECT schema_version FROM index_metadata"
-        ).fetchone()
-        if version == SCHEMA_VERSION and metadata and metadata[0] == SCHEMA_VERSION:
-            return connection
-    except (sqlite3.Error, TypeError):
-        connection.close()
-        raise
-    connection.close()
-    raise ToolFailure(
-        "DOCUMENT_INDEX_VERSION_UNSUPPORTED",
-        "Document index schema version is not supported",
-    )
-
-
 def _search_index(
     path: Path,
     fts_query: str,
@@ -187,7 +92,7 @@ def _search_index(
 ) -> list[SearchHit]:
     connection: sqlite3.Connection | None = None
     try:
-        connection = _open_index(path)
+        connection = open_index(path)
         filters = ""
         parameters: list[Any] = [fts_query]
         if source_ids is not None:
@@ -241,7 +146,7 @@ def _read_fragments(
 ) -> list[DocumentFragment]:
     connection: sqlite3.Connection | None = None
     try:
-        connection = _open_index(path)
+        connection = open_index(path)
         unique_ids = list(dict.fromkeys(fragment_ids))
         placeholders = ", ".join("?" for _ in unique_ids)
         rows = connection.execute(

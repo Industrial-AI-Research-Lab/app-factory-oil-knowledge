@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Mapping
 
 
-GRAPH_DEMO_HELPERS = Path(__file__).resolve().parents[3] / "docs" / "graph-db-poc" / "demo"
+GRAPH_DEMO_HELPERS = Path(__file__).resolve().parents[3] / "experiments" / "graph-database" / "scripts" / "demo"
 if str(GRAPH_DEMO_HELPERS) not in sys.path:
     sys.path.insert(0, str(GRAPH_DEMO_HELPERS))
 

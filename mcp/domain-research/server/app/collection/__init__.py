@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 SCHEMA_VERSION = 1
@@ -44,14 +44,27 @@ class SourceRef:
 
 
 @dataclass(frozen=True)
-class QueryCollectionResult:
+class QueryRows:
     columns: list[str]
     rows: list[dict[str, Any]]
     truncated: bool
     source_refs: list[SourceRef]
 
-    collection_sha256: str = ""
-    sql: str = ""
-    parameters: list[Any] = field(default_factory=list)
-    sha256: str | None = None
-    size_bytes: int | None = None
+
+@dataclass(frozen=True)
+class QueryUpload:
+    """The JSON written to result_upload_url; its field set is the contract."""
+
+    collection_sha256: str
+    sql: str
+    parameters: list[Any]
+    columns: list[str]
+    rows: list[dict[str, Any]]
+    truncated: bool
+    source_refs: list[SourceRef]
+
+
+@dataclass(frozen=True)
+class QueryCollectionResult(QueryUpload):
+    sha256: str | None
+    size_bytes: int | None

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 
-def _is_loopback(hostname: str) -> bool:
+def is_loopback(hostname: str) -> bool:
     if hostname.casefold() == "localhost":
         return True
     try:
@@ -16,7 +16,26 @@ def _is_loopback(hostname: str) -> bool:
         return False
 
 
-def _origin_key(scheme: str, hostname: str, port: int | None) -> str:
+def scheme_allowed(
+    scheme: str,
+    hostname: str | None,
+    *,
+    allow_insecure_loopback: bool,
+    allow_insecure_object_storage: bool = False,
+) -> bool:
+    if scheme == "https":
+        return True
+    return bool(
+        scheme == "http"
+        and hostname
+        and (
+            allow_insecure_object_storage
+            or (allow_insecure_loopback and is_loopback(hostname))
+        )
+    )
+
+
+def origin_key(scheme: str, hostname: str, port: int | None) -> str:
     normalized_host = hostname.encode("idna").decode("ascii").casefold()
     rendered_host = (
         f"[{normalized_host}]" if ":" in normalized_host else normalized_host
@@ -47,21 +66,18 @@ def _validate_object_storage_origins(
             parsed = urlsplit(value)
             port = parsed.port
             hostname = parsed.hostname or ""
-            origin = _origin_key(parsed.scheme, hostname, port)
+            origin = origin_key(parsed.scheme, hostname, port)
         except (UnicodeError, ValueError):
             raise ValueError(
                 "OBJECT_STORAGE_ALLOWED_ORIGINS contains an invalid origin"
             ) from None
-        scheme_is_allowed = parsed.scheme == "https" or (
-            parsed.scheme == "http"
-            and hostname
-            and (
-                allow_insecure_object_storage
-                or (_is_loopback(hostname) and allow_insecure_loopback)
-            )
-        )
         if (
-            not scheme_is_allowed
+            not scheme_allowed(
+                parsed.scheme,
+                hostname,
+                allow_insecure_loopback=allow_insecure_loopback,
+                allow_insecure_object_storage=allow_insecure_object_storage,
+            )
             or not hostname
             or hostname.endswith(".")
             or "*" in hostname
@@ -94,14 +110,12 @@ def _validate_tavily_base_url(
         port = parsed.port
     except ValueError:
         raise ValueError("TAVILY_BASE_URL must be a valid HTTPS URL") from None
-    scheme_is_allowed = parsed.scheme == "https" or (
-        parsed.scheme == "http"
-        and parsed.hostname is not None
-        and _is_loopback(parsed.hostname)
-        and allow_insecure_loopback
-    )
     if (
-        not scheme_is_allowed
+        not scheme_allowed(
+            parsed.scheme,
+            parsed.hostname,
+            allow_insecure_loopback=allow_insecure_loopback,
+        )
         or not parsed.hostname
         or port == 0
         or parsed.username is not None
@@ -131,6 +145,8 @@ class Settings:
     allow_insecure_loopback: bool = False
     allow_insecure_object_storage: bool = False
     object_storage_allowed_origins: tuple[str, ...] | frozenset[str] = ()
+    artifact_cache_dir: str = ""
+    artifact_cache_max_bytes: int = 1_073_741_824
 
     def __post_init__(self) -> None:
         if not self.tavily_api_key.strip():
@@ -163,6 +179,8 @@ class Settings:
             raise ValueError("CALCULATOR_SCAN_BUDGET must be positive")
         if self.sqlite_max_value_bytes <= 0:
             raise ValueError("SQLITE_MAX_VALUE_BYTES must be positive")
+        if self.artifact_cache_max_bytes <= 0:
+            raise ValueError("ARTIFACT_CACHE_MAX_BYTES must be positive")
         object.__setattr__(
             self,
             "tavily_base_url",
@@ -218,5 +236,9 @@ class Settings:
                 origin.strip()
                 for origin in os.getenv("OBJECT_STORAGE_ALLOWED_ORIGINS", "").split(",")
                 if origin.strip()
+            ),
+            artifact_cache_dir=os.getenv("ARTIFACT_CACHE_DIR", "").strip(),
+            artifact_cache_max_bytes=int(
+                os.getenv("ARTIFACT_CACHE_MAX_BYTES", "1073741824")
             ),
         )
