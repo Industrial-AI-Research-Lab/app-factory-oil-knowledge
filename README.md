@@ -12,19 +12,19 @@
 
 ## Состав
 
-Раздел содержит полный исходный текст компонента адаптации знаний. В состав входят службы MCP из каталогов mcp/domain-research (документы, онтология, факты, коллекции, поиск публикаций), mcp/docling и mcp/docling_to_jsonl (преобразование документов), mcp/protollm-text (разбиение текста), mcp/works-csv (проверка и нормализация таблиц работ), mcp/semantic-mapping (сопоставление со справочником), mcp/format-adapters (SEG-Y, WITSML, SCADA), mcp/datamall (обмен наборами данных), общий код служб mcp/shared_code и учебные данные mcp/synthetic-data/ipr4-formats, а также загрузчики и проверки OSDU-совместимого графа из каталогов experiments/osdu-knowledge-graph, experiments/osdu-kg-extended и experiments/graph-database.
+Раздел содержит полный исходный текст компонента адаптации знаний. В состав входят службы MCP из каталогов mcp/domain-research (документы, онтология, факты, коллекции, поиск публикаций), mcp/docling и mcp/docling_to_jsonl (преобразование документов), mcp/protollm-text (разбиение текста), mcp/works-csv (проверка и нормализация таблиц работ), mcp/semantic-mapping (сопоставление со справочником), mcp/format-adapters (SEG-Y, WITSML, SCADA), общий код служб mcp/shared_code и учебные данные mcp/synthetic-data/ipr4-formats, а также загрузчики и проверки OSDU-совместимого графа из каталогов experiments/osdu-knowledge-graph, experiments/osdu-kg-extended и experiments/graph-database.
 
-Всего файлов: 566.
+Всего файлов: 536.
 
 | Каталог верхнего уровня | Файлов |
 |---|---|
-| `experiments` | 87 |
-| `mcp` | 479 |
+| `experiments` | 69 |
+| `mcp` | 467 |
 
 ## Структура
 
 ```text
-experiments/  (файлов: 87)
+experiments/  (файлов: 69)
   graph-database/  (файлов: 18)
     compose/  (файлов: 1)
     config/  (файлов: 2)
@@ -33,19 +33,14 @@ experiments/  (файлов: 87)
   ipr4-format-adapters/  (файлов: 3)
   osdu-kg-extended/  (файлов: 19)
     tests/  (файлов: 6)
-  osdu-knowledge-graph/  (файлов: 47)
+  osdu-knowledge-graph/  (файлов: 29)
     compose/  (файлов: 1)
-    config/  (файлов: 5)
+    config/  (файлов: 4)
     demo/  (файлов: 4)
-    gnn/  (файлов: 17)
     graph_loader/  (файлов: 10)
     smoke/  (файлов: 2)
     tests/  (файлов: 4)
-mcp/  (файлов: 479)
-  datamall/  (файлов: 12)
-    datamall/  (файлов: 4)
-    profiles/  (файлов: 2)
-    tests/  (файлов: 3)
+mcp/  (файлов: 467)
   docling/  (файлов: 9)
     docling-server/  (файлов: 1)
     server/  (файлов: 7)
