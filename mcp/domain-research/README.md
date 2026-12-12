@@ -90,8 +90,7 @@ than the call failing. Independently, a low-selectivity
 binding — most rows of the type failing the unit or condition filter, which
 SQL still has to scan to reject — can exhaust the same budget in the row
 query itself at as few as roughly 5 000 rows of the type. Deployments that
-raise `SQLITE_OPERATION_BUDGET` (`OIL_MCP_SQLITE_OPERATION_BUDGET` in
-`deploy/oil-mcp`) push both ceilings up proportionally.
+raise `SQLITE_OPERATION_BUDGET` push both ceilings up proportionally.
 
 ## Configuration
 
@@ -137,19 +136,11 @@ size), so a known checksum never grants access to another caller's bytes. The pr
 FastMCP's update check so startup does not add PyPI to the allowed egress
 destinations.
 
-## Test and build
+## Tests
 
-Build the Dockerfile's test stage and run the contract suite against the
-repository mounted read-only:
-
-```shell
-docker build --target test -f deploy/oil-mcp/domain-research.Dockerfile -t domain-research-test .
-docker run --rm -v "$PWD:/workspace:ro" domain-research-test \
-  python -m pytest mcp/domain-research/server/tests -q
-```
-
-Build the production image:
+Use a Python environment with SQLite 3.46 or newer. From the service's server directory run:
 
 ```shell
-docker build --target runtime -f deploy/oil-mcp/domain-research.Dockerfile -t domain-research-mcp:test .
+python -m pip install -r requirements.txt -r requirements-test.txt
+python -m pytest tests -q
 ```
