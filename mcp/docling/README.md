@@ -305,16 +305,7 @@ JSON-файл создаёт контейнер Docling MCP, а читает wra
 
 ## Зависимости
 
-Два контейнера — два независимых окружения Python; ставить их в один образ нельзя.
-
-| Образ | Dockerfile | Что устанавливается |
-| --- | --- | --- |
-| Docling MCP | `deploy/oil-mcp/docling.Dockerfile` | `python:3.12-slim`, системные `libgl1`, `libglib2.0-0`, `curl` и `pip install "docling-mcp[local]==3.0.0"`; `DOCLING_MCP_CONVERSION_MODE=local`, сервер `docling-mcp-server --transport streamable-http` на порту `8000` |
-| Wrapper | `deploy/oil-mcp/docling-adapter.Dockerfile` | `python:3.12-slim` и `server/requirements.txt`: только `fastmcp>=3.0,<4.0` и `httpx>=0.27,<1.0`; MCP SDK приходит транзитивно с `fastmcp`. Запуск — `python -m app.server`, порт `8002` |
-
-`docling-server/requirements.txt` (`mcp==1.2.0`, `docling>=2.0.0`, `uvicorn>=0.30.0`) ни один Dockerfile не устанавливает: `deploy/oil-mcp/docling.Dockerfile` его не копирует.
-
-Оба образа собираются с корнем репозитория в качестве build context. Образ wrapper включает общий модуль `mcp/shared_code/presign_get_and_put.py`.
+Установите зависимости адаптера из server/requirements.txt в отдельном окружении Python. Для работы адаптера требуется доступ к серверу Docling. Общий модуль загрузки предоставляет инфраструктурное ядро платформы.
 
 ## Конфигурация Wrapper
 
@@ -333,26 +324,12 @@ JSON-файл создаёт контейнер Docling MCP, а читает wra
 (регистр хоста не учитывается, порт по умолчанию подставляется из схемы); путь и query
 в записи игнорируются, запись с учётными данными или без имени хоста отбрасывается
 без ошибки при старте.
-`deploy/oil-mcp/render-runtime-env.sh` заполняет обе переменные загрузки из
-`OIL_MCP_OBJECT_STORAGE_ALLOWED_ORIGINS`.
 
 `upload_url` приходит из аргументов модели, поэтому перед PUT wrapper проверяет его origin (`mcp/shared_code/presign_get_and_put.py`, `_check_presigned_url`). Запрос с origin вне списка отклоняется до отправки, редиректы не выполняются. Общий загрузчик использует `UPLOAD_TIMEOUT` непосредственно из окружения, а не из `app/config.py`.
 
-## Docker Compose
+## Запуск адаптера
 
-Поддерживаемая конфигурация находится в едином
-`deploy/oil-mcp/docker-compose.yml`. Подготовка runtime env описана в
-`deploy/oil-mcp/README.md`.
-
-В production наружу публикуется только `8002`. Порт `8000` доступен только внутри Docker network.
-
-## Запуск через Docker Compose
-
-Собрать и запустить оба контейнера:
-
-```bash
-docker compose -f deploy/oil-mcp/docker-compose.yml up -d --build docling-mcp docling-adapter-mcp
-```
+Из каталога server запустите `python -m app.server`. Задайте адрес сервера преобразования в DOCLING_MCP_URL. Для сохранения JSON оба процесса должны видеть один каталог кэша.
 
 ## Проверка
 
@@ -367,7 +344,7 @@ PYTHONPATH=../.. python -m pytest -q tests
 
 ## Регистрация в AppFactory
 
-Wrapper работает только в паре с контейнером Docling MCP и общим volume, поэтому один образ через Import from ZIP или Docker-режим AppFactory его не поднимет. Регистрируйте поднятый compose как удалённый сервер: **MCP Tools → Add & Configure → Remote MCP**, Connection Type **HTTP Streamable**, URL `http(s)://<host>:8002/mcp`. URL проверяется политикой адресов backend; какие хосты проходят, — в [индексе шаблонов](../templates/README.md#remote-url-и-ssrf).
+Wrapper работает только в паре с контейнером Docling MCP и общим volume, поэтому один образ через Import from ZIP или Docker-режим AppFactory его не поднимет. Регистрируйте работающий адаптер как удалённый сервер: **MCP Tools → Add & Configure → Remote MCP**, Connection Type **HTTP Streamable**, URL `http(s)://<host>:8002/mcp`. URL проверяется политикой адресов backend; какие хосты проходят, — в [индексе шаблонов](https://github.com/Industrial-AI-Research-Lab/app-factory-core/tree/codex/ipr4-shared-mcp/mcp/templates).
 
 ## Восстановление агента работы с документами
 
